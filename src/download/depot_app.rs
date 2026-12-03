@@ -52,9 +52,9 @@ impl DepotAppDownload {
 
             // e.g. "Total downloaded: 2284736752 bytes (5790734490 bytes uncompressed) from 2 depots"
             if line.starts_with("Total downloaded:") {
-                let mut split = line.split(' ');
+                let mut split = line.trim_start().split(' ');
                 let total: f32 = split
-                    .nth(3)
+                    .nth(2)
                     .ok_or_else(|| anyhow!("no bytes in line part (a)"))?
                     .parse()
                     .map_err(|_| anyhow!("bytes couldn't be parsed (a)"))?;
@@ -75,7 +75,7 @@ impl DepotAppDownload {
     #[instrument(level = "trace", skip_all, err)]
     async fn spawn_app_dl(&self, manifest_only: bool) -> Result<(Child, Lines<BufReader<ChildStdout>>)> {
         create_dir_all(&self.current_dir).await?;
-        let path = canonicalize(crate::steam::Depot::BINARY_FILEPATH).await?;
+        let path = canonicalize(crate::steam::DEPOT_BINARY_FILEPATH).await?;
         let mut child = Command::new(path)
             .current_dir(&self.current_dir)
             .arg("-app")

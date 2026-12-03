@@ -4,7 +4,7 @@ use crate::db::db;
 use crate::download::ReceiveLatest as _;
 use crate::ensure;
 use crate::guard::Guard;
-use crate::steam::{Depot, Steam};
+use crate::steam::Steam;
 use garde::Validate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -45,14 +45,14 @@ async fn create_steam(cx: &Cx, Form(input): Form<SteamDepot>) -> Result<SeeOther
     let steam = toasty::create!(Steam { steam_username: input.steam_username, is_authenticated: true })
         .exec(&mut db(cx))
         .await?;
-    ensure!(steam.is_depot_logged_in().await.unwrap_or_default(), "Steam client created but not signed in");
+    ensure!(steam.is_logged_in().await.unwrap_or_default(), "Steam client created but not signed in");
     Ok(see_other(SetupStep::Steam.next().to_uri()))
 }
 
 #[page]
 pub async fn setup_steam(cx: &Cx) -> Result<impl View> {
     Steam::ensure_unavailable(cx).await?;
-    let btn_state = match Depot::is_depot_downloaded().await.unwrap_or_default() {
+    let btn_state = match Steam::is_depot_downloaded().await.unwrap_or_default() {
         true => DownloadProgressBtn::Done,
         false => DownloadProgressBtn::Enabled,
     };
@@ -64,7 +64,7 @@ pub async fn setup_steam(cx: &Cx) -> Result<impl View> {
             class="flex flex-col flex-1 items-center h-full gap-4"
         >
             download_progress(
-                downloader: Depot::depot_download(),
+                downloader: Steam::depot_download(),
                 start: signal(cx, || false),
                 fieldset: (
                     "Required Download: Depot",
@@ -110,7 +110,7 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
                 };
             }
 
-            if !Depot::is_depot_downloaded().await.map_err(Error::from_anyhow)? {
+            if !Steam::is_depot_downloaded().await.map_err(Error::from_anyhow)? {
                 return emit! {
                     steam_username()
                     <p class="text-error" role="alert">
@@ -120,7 +120,7 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
                 };
             }
 
-            let signin = Depot::new_login();
+            let signin = Steam::new_login();
             let mut sub = signin.subscribe();
             let initial = emit! {
                 steam_username()

@@ -1,4 +1,6 @@
-use super::{DAYZ_SERVER_APPID, Depot, STEAM_DATA_FOLDER};
+use crate::steam::DEPOT_BINARY_FILEPATH;
+
+use super::{DAYZ_SERVER_APPID, STEAM_DATA_FOLDER};
 use anyhow::{Result, anyhow};
 use std::process::Stdio;
 use tokio::{
@@ -119,7 +121,7 @@ impl DepotAuthenticator {
     #[instrument(level = "trace", skip_all, ret, err)]
     pub async fn is_logged_in(username: &str) -> Result<bool> {
         create_dir_all(STEAM_DATA_FOLDER).await?;
-        let path = canonicalize(Depot::BINARY_FILEPATH).await?;
+        let path = canonicalize(DEPOT_BINARY_FILEPATH).await?;
         let mut child = Command::new(path)
             .current_dir(STEAM_DATA_FOLDER)
             .arg("-app")
@@ -148,7 +150,7 @@ impl DepotAuthenticator {
 
     pub async fn spawn_login_qr() -> Result<(Child, Lines<BufReader<ChildStdout>>)> {
         create_dir_all(STEAM_DATA_FOLDER).await?;
-        let path = canonicalize(Depot::BINARY_FILEPATH).await?;
+        let path = canonicalize(DEPOT_BINARY_FILEPATH).await?;
         let mut child = Command::new(path)
             .current_dir(STEAM_DATA_FOLDER)
             .arg("-app")
