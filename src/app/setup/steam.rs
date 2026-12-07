@@ -65,7 +65,6 @@ pub async fn setup_steam(cx: &Cx) -> Result<impl View> {
         >
             download_progress(
                 downloader: Steam::depot_download(),
-                start: signal(cx, || false),
                 fieldset: (
                     "Required Download: Depot",
                     "This tool is required for downloading items from steam",

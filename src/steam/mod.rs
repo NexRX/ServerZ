@@ -6,7 +6,7 @@ pub use depot_auth::*;
 use server_z_macros::{arch_alt, github_release_asset_bytes};
 use tracing::instrument;
 
-use crate::download::{DepotAppDownload, HttpDownloader};
+use crate::download::{DepotAppDownload, HttpDownload};
 use crate::{DATA_FOLDER, db::Singleton, guard::Guard};
 use anyhow::Result;
 use anyhow::ensure;
@@ -74,8 +74,8 @@ impl Steam {
         std::fs::exists(DEPOT_BINARY_FILEPATH).map_err(Into::into)
     }
 
-    pub fn depot_download() -> HttpDownloader {
-        HttpDownloader::builder()
+    pub fn depot_download() -> HttpDownload {
+        HttpDownload::builder()
             .url(DEPOT_DOWNLOAD_ZIP_URL)
             .name(DEPOT_BINARY_FILENAME)
             .filename_in_archive(DEPOT_BINARY_FILENAME)

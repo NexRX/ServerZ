@@ -149,6 +149,7 @@ pub async fn button(
     cx: &Cx,
     #[default] ty: ButtonType,
     #[default] color: ButtonColor,
+    #[default] disabled: bool,
     #[default] variant: ButtonVariant,
     #[default] size: ButtonSize,
     #[default] layout: ButtonLayout,
@@ -160,6 +161,7 @@ pub async fn button(
     Ok(view! {
         <button
             type=(ty.as_str())
+            disabled=(attrs.remove("disabled").is_some() || disabled)
             class=(class!(
                 button_variants(color, variant, size, layout),
                 attrs.remove("class"),

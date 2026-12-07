@@ -27,8 +27,8 @@ pub const TMP_FOLDER: &str = concat!(DATA_FOLDER, "/tmp");
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
+    any_spawner::Executor::init_tokio()?;
     std::fs::create_dir_all(DATA_FOLDER)?;
-    db::handle_cli_migration().await;
 
     info!("Starting ServerZ");
     cleanup()?;

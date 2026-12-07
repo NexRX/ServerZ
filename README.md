@@ -13,8 +13,9 @@ cargo install topcoat-cli
 Create the database tables by generating a migration from the models and applying it:
 
 ```sh
-cargo run -- toasty migration generate
-cargo run -- toasty migration apply
+toasty migrate generate
+toasty migrate apply --url ./data/serverz.db # optional, run will self migrate
+# see more https://tokio-rs.github.io/toasty/0.12.0/guide/schema-management.html 
 ```
 
 Run both commands again after changing a model. The database is stored in `data.db`.

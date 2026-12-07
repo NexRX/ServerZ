@@ -1,4 +1,4 @@
-use crate::download::{DownloadEvent, Downloader};
+use crate::download::{Download, DownloadEvent, Downloader};
 use anyhow::{Result, anyhow, bail};
 use std::{process::Stdio, sync::Arc};
 use tokio::{
@@ -7,7 +7,8 @@ use tokio::{
     process::{Child, ChildStdout, Command},
     sync::broadcast::{Receiver, Sender},
 };
-use tracing::instrument;
+use topcoat::context::Cx;
+use tracing::{info, instrument};
 use typed_builder::TypedBuilder;
 
 #[derive(Debug, Clone, TypedBuilder)]
@@ -23,6 +24,17 @@ pub struct DepotAppDownload {
 
 // Methods
 impl DepotAppDownload {
+    #[instrument(level = "info", name = "DepotAppDownload::start", skip_all, ret, err)]
+    pub async fn start(&self, cx: &Cx) -> Result<()> {
+        info!("Starting");
+        let id = self.id();
+
+        let result = self.download_app().await;
+        Download::register_download(cx, &id, result.is_ok()).await?;
+
+        result
+    }
+
     #[instrument(level = "debug", skip_all, err)]
     async fn download_app(&self) -> Result<()> {
         let (mut child, mut lines) = self.spawn_app_dl(false).await?;
@@ -95,13 +107,18 @@ impl DepotAppDownload {
 }
 
 impl Downloader for DepotAppDownload {
+    fn id(&self) -> String {
+        format!("Depot: {}", self.app_id)
+    }
+
     fn subscribe(&self) -> Receiver<DownloadEvent> {
         self.eventbus.subscribe()
     }
 
-    fn start_bg(&self) {
+    fn start_bg(&self, cx: &Cx) {
+        let cx = cx.clone();
         let depot = self.clone();
-        tokio::spawn(async move { depot.download_app().await });
+        tokio::spawn(async move { depot.start(&cx).await });
     }
 
     fn has_extract_step(&self) -> bool {

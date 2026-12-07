@@ -1,19 +1,20 @@
 pub mod api;
+pub mod dashboard;
 pub mod login;
 pub mod setup;
 pub mod showcase;
 
 use crate::app::setup::ensure_setup;
-use crate::components::prelude::*;
-use crate::dayz::SERVER_PATH;
+use crate::dayz::ServerState;
 use crate::features::app_menu::app_menu;
 use crate::guard::Guard;
-use crate::steam::{DAYZ_SERVER_APPID, Steam};
 use crate::user::User;
+use reactive_stores::{ArcStore, Store};
 use toasty::Db;
 use topcoat::cookie::CookieLayer;
-use topcoat::runtime::signal;
 
+use topcoat::router::error::redirect_permanent;
+use topcoat::router::href;
 use topcoat::{
     Result,
     asset::{AssetBundle, RouterBuilderAssetExt},
@@ -35,6 +36,7 @@ pub fn router(db: Db) -> Router {
         .assets(AssetBundle::load().unwrap())
         .layer(RuntimeLayer::new())
         .layer(CookieLayer::new())
+        .with(Store::new(ServerState { installed: false, running: false }))
         .build()
 }
 
@@ -89,22 +91,8 @@ async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 
 #[page]
 pub async fn home(cx: &Cx) -> Result<impl View> {
-    let steam = Steam::require(cx).await?;
-
-    Ok(view! {
-        <main class="mx-auto max-w-2xl px-4 py-16">
-            download_progress(
-                downloader: steam.download_app(DAYZ_SERVER_APPID, SERVER_PATH),
-                start: signal(cx, || false),
-                fieldset: (
-                    "Required Download: DayZ Server",
-                    "Install the DayZ Server to get your server up and running first",
-                ),
-                start_button: DownloadProgressBtn::Enabled,
-                form_marker: "depot_downloaded"
-            )
-        </main>
-    })
+    Err(redirect_permanent(href!(dashboard::dashboard_page).resolve(cx)))?;
+    Ok(view! {})
 }
 
 #[component]

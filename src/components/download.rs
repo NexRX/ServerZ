@@ -1,4 +1,4 @@
-use crate::download::HttpDownloader;
+use crate::download::HttpDownload;
 use crate::tw;
 use crate::{components::progress::*, download::ReceiveLatest as _};
 use crate::{
@@ -26,6 +26,7 @@ const PER_WRAPPER_CLASS: &str = tw!("flex flex-col");
 #[derive(Debug, Copy, Clone, Default, IsVariant)]
 pub enum DownloadProgressBtn {
     Enabled,
+    EnabledForUndownloaded,
     Done,
     #[default]
     None,
@@ -34,8 +35,10 @@ pub enum DownloadProgressBtn {
 #[component]
 pub async fn download_progress(
     cx: &Cx,
-    downloader: impl Downloader + Send,
-    start: Signal<bool>,
+    downloader: impl Downloader,
+    #[default(None)]
+    #[into]
+    start: Option<Signal<bool>>,
     #[default]
     #[into]
     fieldset: Option<(&str, &str)>,
@@ -45,8 +48,13 @@ pub async fn download_progress(
     #[into]
     form_marker: Option<&str>,
 ) -> Result<impl View> {
+    let start = start.unwrap_or_else(|| signal(cx, || false));
     let form_warning = signal(cx, || false);
-    let started = start.get();
+    let start_button = match start_button.is_enabled_for_undownloaded() && downloader.record(cx).await?.is_downloaded {
+        true => DownloadProgressBtn::Done,
+        false if start_button.is_enabled_for_undownloaded() => DownloadProgressBtn::Enabled,
+        false => start_button,
+    };
 
     Ok(view! {
         (live! {
@@ -54,8 +62,8 @@ pub async fn download_progress(
             let has_extract = downloader.has_extract_step();
             let name = downloader.name();
 
-            if started {
-                downloader.start_bg();
+            if start.get() {
+                downloader.start_bg(cx);
             }
 
             let initial = emit! {

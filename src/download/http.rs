@@ -1,5 +1,6 @@
 use super::{DownloadEvent, Downloader};
 use crate::TMP_FOLDER;
+use crate::download::Download;
 use anyhow::{Result, bail};
 use derive_more::{Deref, DerefMut};
 use std::os::unix::fs::PermissionsExt;
@@ -18,12 +19,13 @@ use tokio::{
     sync::broadcast::{self, Receiver, Sender},
     task::spawn_blocking,
 };
+use topcoat::context::Cx;
 use tracing::{debug, info, instrument};
 use typed_builder::TypedBuilder;
 use zip::ZipArchive;
 
 #[derive(TypedBuilder, Clone)]
-pub struct HttpDownloader {
+pub struct HttpDownload {
     #[builder(setter(into))]
     url: String,
     #[builder(setter(into))]
@@ -54,14 +56,20 @@ struct Publisher {
 }
 
 /// Methods
-impl HttpDownloader {
-    #[instrument(level = "info", name = "Download::start", skip_all, fields(name = %self.name, url = %self.url), ret, err)]
-    pub async fn start(self) -> Result<File> {
+impl HttpDownload {
+    #[instrument(level = "info", name = "HttpDownload::start", skip_all, fields(name = %self.name, url = %self.url), ret, err)]
+    pub async fn start(self, cx: &Cx) -> Result<File> {
         info!("Starting");
-        match self.filename_in_archive.as_ref() {
+        let id = self.id();
+
+        let result = match self.filename_in_archive.as_ref() {
             Some(filename_in_archive) => self.start_with_extract(filename_in_archive).await,
             None => self.start_without_extract().await,
-        }
+        };
+
+        Download::register_download(cx, &id, result.is_ok()).await?;
+
+        result
     }
 
     async fn start_with_extract(&self, filename_in_archive: &str) -> Result<File> {
@@ -127,13 +135,19 @@ pub trait ReceiveLatest<T: Clone> {
     }
 }
 
-impl Downloader for HttpDownloader {
+impl Downloader for HttpDownload {
+    fn id(&self) -> String {
+        format!("HTTP: {}", self.name)
+    }
+
     fn subscribe(&self) -> Receiver<DownloadEvent> {
         self.eventbus.subscribe()
     }
 
-    fn start_bg(&self) {
-        tokio::spawn(self.clone().start());
+    fn start_bg(&self, cx: &Cx) {
+        let cx = cx.clone();
+        let download = self.clone();
+        tokio::spawn(async move { download.start(&cx).await });
     }
 
     fn has_extract_step(&self) -> bool {

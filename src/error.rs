@@ -1,6 +1,3 @@
-pub const CODE_DB_CONNECTION: i32 = 2;
-pub const CODE_DB_MIGRATION: i32 = 3;
-
 /// Wrapper arround, `topcoat::Error::from_anyhow` & `anyhow::anyhow!`. Original docs for `anyhow!`...
 /// Construct an ad-hoc error from a string or existing non-`anyhow` error
 /// value.

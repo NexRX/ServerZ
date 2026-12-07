@@ -5,9 +5,8 @@ edition = "2024"
 
 [dependencies]
 server-z-macros = { path = "ServerZ-macros" }
-jiff = "0.2"
-toasty = { version = "0.11", features = ["sqlite", "jiff"] }
-toasty-cli = "0.11"
+jiff = "1.1.0"
+toasty = { version = "0.12", features = ["sqlite", "jiff", "migration"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
@@ -36,10 +35,14 @@ schemars = { version = "1.2.3", features = ["preserve_order"] }
 argon2 = "0.6.0"
 password-hash = "0.6.1"
 chacha20poly1305 = "0.11.0"
-stream-download = "0.24.6"
+stream-download = "0.25"
 tempfile = "3.27.0"
 zip = "9"
 typed-builder = "0.23.2"
+reactive_stores = "0.4.4"
+reactive_graph = "0.2.16"
+tokio-stream = "0.1.19"
+any_spawner = { version = "0.3", features = ["tokio"] }
 
 [build-dependencies]
 topcoat = { version = "0.12", default-features = false, features = [
