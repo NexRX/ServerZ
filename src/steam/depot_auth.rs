@@ -1,6 +1,6 @@
-use crate::steam::DEPOT_BINARY_FILEPATH;
+use crate::{dayz, steam::DEPOT_BINARY_FILEPATH};
 
-use super::{DAYZ_SERVER_APPID, STEAM_DATA_FOLDER};
+use super::STEAM_DATA_FOLDER;
 use anyhow::{Result, anyhow};
 use std::process::Stdio;
 use tokio::{
@@ -125,7 +125,7 @@ impl DepotAuthenticator {
         let mut child = Command::new(path)
             .current_dir(STEAM_DATA_FOLDER)
             .arg("-app")
-            .arg(DAYZ_SERVER_APPID.to_string())
+            .arg(dayz::SERVER_APPID.to_string())
             .arg("-username")
             .arg(username)
             .arg("-remember-password")
@@ -154,7 +154,7 @@ impl DepotAuthenticator {
         let mut child = Command::new(path)
             .current_dir(STEAM_DATA_FOLDER)
             .arg("-app")
-            .arg(DAYZ_SERVER_APPID.to_string())
+            .arg(dayz::SERVER_APPID.to_string())
             .arg("-qr")
             .arg("-remember-password")
             .arg("-manifest-only")

@@ -11,6 +11,7 @@ use crate::guard::Guard;
 use crate::user::User;
 use reactive_stores::{ArcStore, Store};
 use toasty::Db;
+use topcoat::asset::asset;
 use topcoat::cookie::CookieLayer;
 
 use topcoat::router::error::redirect_permanent;
@@ -69,6 +70,7 @@ async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                 <title>"ServerZ"</title>
                 <link rel="stylesheet" href=(tailwind::stylesheet!())>
                 <script type="module" src="https://unpkg.com/cally"></script>
+                <script type="module" src=(asset!("../assets/datastar.js"))></script>
                 topcoat::font::link(font: GEIST)
                 topcoat::runtime::script()
                 topcoat::dev::script()

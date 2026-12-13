@@ -15,7 +15,6 @@ use jiff::Timestamp;
 use toasty::{Executor, Model};
 use topcoat::context::Cx;
 
-pub const DAYZ_SERVER_APPID: u32 = 223350;
 const STEAM_DATA_FOLDER: &str = concat!(DATA_FOLDER, "/steamdepot");
 
 pub const DEPOT_BINARY_FILENAME: &str = "DepotDownloader";

@@ -44,6 +44,7 @@ pub async fn download_progress(
     fieldset: Option<(&str, &str)>,
     #[default] start_button: DownloadProgressBtn,
     #[default] show_name: bool,
+    #[default(true)] show_progress_as_bytes: bool,
     #[default]
     #[into]
     form_marker: Option<&str>,
@@ -62,10 +63,6 @@ pub async fn download_progress(
             let has_extract = downloader.has_extract_step();
             let name = downloader.name();
 
-            if start.get() {
-                downloader.start_bg(cx);
-            }
-
             let initial = emit! {
                 download_progress_view(
                     name: &name,
@@ -78,6 +75,7 @@ pub async fn download_progress(
                     fieldset: fieldset,
                     start_button: start_button,
                     show_name: show_name,
+                    show_progress_as_bytes: show_progress_as_bytes,
                     form_marker: form_marker,
                     form_warning: form_warning.clone()
                 )
@@ -86,6 +84,9 @@ pub async fn download_progress(
             if !connected(cx) {
                 Ok(initial)
             } else {
+                if start.get() {
+                    downloader.start_bg(cx);
+                }
                 loop {
                     let event = match subscriber.recv_latest().await {
                         Some(event) => event,
@@ -116,6 +117,7 @@ pub async fn download_progress(
                                 fieldset: fieldset,
                                 start_button: start_button,
                                 show_name: show_name,
+                                show_progress_as_bytes: show_progress_as_bytes,
                                 form_marker: form_marker,
                                 form_warning: form_warning.clone()
                             )
@@ -132,6 +134,7 @@ pub async fn download_progress(
                                 fieldset: fieldset,
                                 start_button: start_button,
                                 show_name: show_name,
+                                show_progress_as_bytes: show_progress_as_bytes,
                                 form_marker: form_marker,
                                 form_warning: form_warning.clone()
                             )
@@ -148,6 +151,7 @@ pub async fn download_progress(
                                 fieldset: fieldset,
                                 start_button: start_button,
                                 show_name: show_name,
+                                show_progress_as_bytes: show_progress_as_bytes,
                                 form_marker: form_marker,
                                 form_warning: form_warning.clone()
                             )
@@ -172,6 +176,7 @@ async fn download_progress_view(
     fieldset: Option<(&str, &str)>,
     start_button: DownloadProgressBtn,
     show_name: bool,
+    show_progress_as_bytes: bool,
     form_marker: Option<&str>,
     form_warning: Signal<bool>,
 ) -> Result<impl View> {
@@ -193,6 +198,7 @@ async fn download_progress_view(
                     completed: completed,
                     start_button: start_button,
                     show_name: show_name,
+                    show_progress_as_bytes: show_progress_as_bytes,
                     form_marker: form_marker,
                     form_warning: form_warning.clone()
                 )
@@ -208,6 +214,7 @@ async fn download_progress_view(
                 completed: completed,
                 start_button: start_button,
                 show_name: show_name,
+                show_progress_as_bytes: show_progress_as_bytes,
                 form_marker: form_marker,
                 form_warning: form_warning
             )
@@ -227,6 +234,7 @@ async fn download_progress_content(
     completed: bool,
     start_button: DownloadProgressBtn,
     show_name: bool,
+    show_progress_as_bytes: bool,
     form_marker: Option<&str>,
     form_warning: Signal<bool>,
 ) -> Result<impl View> {
@@ -238,7 +246,7 @@ async fn download_progress_content(
             has_extract: has_extract,
             is_extract: is_extract || (start_button.is_done() && has_extract),
             inline: true,
-            bytes: true,
+            bytes: show_progress_as_bytes,
             show_name: show_name
         )
         if matches!(

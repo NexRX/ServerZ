@@ -10,3 +10,4 @@ pub use server::*;
 pub use state::*;
 
 pub const SERVER_PATH: &str = DEFAULT_SERVER_PATH;
+pub const SERVER_APPID: u32 = 223350;

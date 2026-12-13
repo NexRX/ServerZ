@@ -8,7 +8,7 @@ use tokio::{
     sync::broadcast::{Receiver, Sender},
 };
 use topcoat::context::Cx;
-use tracing::{info, instrument};
+use tracing::{info, instrument, trace};
 use typed_builder::TypedBuilder;
 
 #[derive(Debug, Clone, TypedBuilder)]
@@ -38,7 +38,7 @@ impl DepotAppDownload {
     #[instrument(level = "debug", skip_all, err)]
     async fn download_app(&self) -> Result<()> {
         let (mut child, mut lines) = self.spawn_app_dl(false).await?;
-        let name = Arc::from(format!("App ID {}", self.app_id));
+        let name = Arc::from(self.name());
 
         while let Some(line) = lines.next_line().await? {
             tracing::trace!(?line, "New line");
@@ -65,19 +65,22 @@ impl DepotAppDownload {
             // e.g. "Total downloaded: 2284736752 bytes (5790734490 bytes uncompressed) from 2 depots"
             if line.starts_with("Total downloaded:") {
                 let mut split = line.trim_start().split(' ');
-                let total: f32 = split
+                let mut total: f32 = split
                     .nth(2)
                     .ok_or_else(|| anyhow!("no bytes in line part (a)"))?
                     .parse()
                     .map_err(|_| anyhow!("bytes couldn't be parsed (a)"))?;
                 // let total_uncompressed: u64 = split.nth(5).ok_or_else(|| anyhow!("no bytes in line part (b)"))?.replace("(", "").parse().map_err(|_| anyhow!("bytes couldn't be parsed (b)"))?;
                 let name = format!("App ID {}", self.app_id);
+                if total == 0f32 {
+                    total = 100f32;
+                }
                 self.eventbus.send(DownloadEvent::Completed { name: Arc::from(name), total })?;
             }
         }
 
         if !child.wait().await?.success() {
-            const MESSAGE: &str = "Download completed depot exited unsuccessfully";
+            const MESSAGE: &str = "Download finished but depot exited unsuccessfully";
             self.eventbus.send(DownloadEvent::Failed { name, message: MESSAGE.to_string() })?;
             bail!("Failed depot download: {MESSAGE}");
         }
@@ -88,17 +91,21 @@ impl DepotAppDownload {
     async fn spawn_app_dl(&self, manifest_only: bool) -> Result<(Child, Lines<BufReader<ChildStdout>>)> {
         create_dir_all(&self.current_dir).await?;
         let path = canonicalize(crate::steam::DEPOT_BINARY_FILEPATH).await?;
-        let mut child = Command::new(path)
+
+        let mut command = Command::new(path);
+        command
             .current_dir(&self.current_dir)
             .arg("-app")
             .arg(self.app_id.to_string())
             .arg("-username")
             .arg(&self.steam_username)
-            .arg("-remember-password")
-            .arg(if manifest_only { "-manifest-only" } else { "" })
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+            .arg("-remember-password");
+        if manifest_only {
+            command.arg("-manifest-only");
+        }
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        trace!(?command, "Spawning child from command");
+        let mut child = command.spawn()?;
 
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("Failed depot sign-in (internal error 0b)"))?;
         let lines = BufReader::new(stdout).lines();

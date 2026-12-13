@@ -6,6 +6,7 @@ pub use http::*;
 
 use derive_more::{Display, IsVariant};
 use jiff::Timestamp;
+use serde::Serialize;
 use std::{future::Future, sync::Arc};
 use toasty::Model;
 use tokio::sync::broadcast::Receiver;
@@ -36,6 +37,49 @@ pub enum DownloadEvent {
     Extracting { name: Arc<str>, current: f32, total: f32 },
     #[display("Completed '{name}' ({total} bytes)")]
     Completed { name: Arc<str>, total: f32 },
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DownloadSnapshot {
+    name: String,
+    current: f32,
+    current_file: Option<String>,
+    total: f32,
+    has_extract_step: bool,
+    failed: Option<String>,
+    starting: bool,
+    extracting: bool,
+    downloading: bool,
+    completed: bool,
+}
+
+impl DownloadSnapshot {
+    pub fn default_from(name: String) -> Self {
+        Self { name, starting: true, ..Default::default() }
+    }
+}
+
+impl From<DownloadEvent> for DownloadSnapshot {
+    fn from(value: DownloadEvent) -> Self {
+        match value {
+            DownloadEvent::Failed { name, message } => {
+                DownloadSnapshot { name: name.to_string(), failed: Some(message), ..Default::default() }
+            }
+            DownloadEvent::Downloading { name, current, current_file, total, .. } => DownloadSnapshot {
+                name: name.to_string(),
+                current,
+                current_file: Some(current_file.to_string()),
+                total,
+                ..Default::default()
+            },
+            DownloadEvent::Extracting { name, current, total } => {
+                DownloadSnapshot { name: name.to_string(), current, total, extracting: true, ..Default::default() }
+            }
+            DownloadEvent::Completed { name, total } => {
+                DownloadSnapshot { name: name.to_string(), total, ..Default::default() }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Model)]
