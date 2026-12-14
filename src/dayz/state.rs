@@ -1,6 +1,6 @@
 use crate::{
     db::Singleton,
-    download::{DownloadEvent, Downloader},
+    download::{Download, DownloadEvent, DownloaderId as _},
     steam::Steam,
 };
 use anyhow::bail;
@@ -30,12 +30,14 @@ impl DayZRuntimeState {
     #[instrument(level = "debug", skip_all, ret, err)]
     pub async fn new(db: &mut Db) -> anyhow::Result<Self> {
         let lifecycle = match Steam::get(db).await {
-            Ok(steam) => steam.download_app(super::SERVER_APPID, super::SERVER_PATH).record_db(db).await.map(|v| {
-                match v.is_downloaded {
-                    true => Lifecycle::Stopped,
-                    false => Lifecycle::Uninstalled,
-                }
-            })?,
+            Ok(steam) => {
+                Download::get_by_id(db, steam.download_app(super::SERVER_APPID, super::SERVER_PATH).id().to_pkey())
+                    .await
+                    .map(|v| match v.is_downloaded {
+                        true => Lifecycle::Stopped,
+                        false => Lifecycle::Uninstalled,
+                    })?
+            }
             Err(err) if err.is_record_not_found() => Lifecycle::Uninstalled,
             Err(err) => bail!(err),
         };

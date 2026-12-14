@@ -1,6 +1,5 @@
 use crate::download::{AnyReceiver, DownloadEvent, DownloadEventSnapshot};
 use server_z_macros::TailwindClass;
-use tokio::sync::broadcast::Receiver;
 use topcoat::{
     Result,
     context::Cx,

@@ -1,7 +1,7 @@
 use crate::app::setup::SetupStep;
 use crate::components::prelude::*;
 use crate::db::db;
-use crate::download::{AnyReceiver, Downloader};
+use crate::download::{AnyReceiver, Download, DownloaderId as _};
 use crate::ensure;
 use crate::guard::Guard;
 use crate::steam::Steam;
@@ -52,10 +52,7 @@ async fn create_steam(cx: &Cx, Form(input): Form<SteamDepot>) -> Result<SeeOther
 #[procedure]
 pub async fn start_download_depot(cx: &Cx) -> Result<()> {
     Steam::ensure_unavailable(cx).await?;
-
-    let download = Steam::depot_download(cx).await;
-    download.start(cx).await.map_err(Error::from_anyhow)?;
-    Ok(())
+    Download::start(cx, Steam::depot_download()).await.map_err(Error::from_anyhow)
 }
 
 #[page]
@@ -65,7 +62,7 @@ pub async fn setup_steam(cx: &Cx) -> Result<impl View> {
         true => DownloadProgressBtn::Done,
         false => DownloadProgressBtn::Enabled,
     };
-    let depot_download = Steam::depot_download(cx).await;
+    let depot_download = Steam::depot_download();
 
     Ok(view! {
         <form

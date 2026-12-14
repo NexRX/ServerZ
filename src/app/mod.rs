@@ -6,14 +6,13 @@ pub mod showcase;
 
 use crate::app::setup::ensure_setup;
 use crate::dayz::DayZRuntimeState;
-use crate::download::DownloadJobs;
+use crate::download::DownloadRegistry;
 use crate::features::app_menu::app_menu;
 use crate::guard::Guard;
 use crate::user::User;
 use toasty::Db;
 use topcoat::asset::asset;
 use topcoat::cookie::CookieLayer;
-
 use topcoat::router::error::redirect_permanent;
 use topcoat::router::href;
 use topcoat::{
@@ -37,7 +36,7 @@ pub async fn router(mut db: Db) -> anyhow::Result<Router> {
         .layer(RuntimeLayer::new())
         .layer(CookieLayer::new())
         .with(DayZRuntimeState::new(&mut db).await?)
-        .with(DownloadJobs::default())
+        .with(DownloadRegistry::default())
         .with(db)
         .build())
 }

@@ -1,57 +1,229 @@
 mod depot_app;
 mod http;
 
-use anyhow::anyhow;
-pub use depot_app::*;
-pub use http::*;
+pub use depot_app::DepotAppDownload;
+pub use http::HttpDownload;
 
 use crate::db::db;
-use derive_more::{Display, IsVariant};
+use derive_more::{Deref, DerefMut, Display, IsVariant};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::fmt::Debug;
-use std::future::Future;
-use toasty::{Db, Embed, Model};
-use tokio::sync::{broadcast, watch};
-use topcoat::context::Cx;
+use std::{collections::HashMap, sync::Arc};
+use toasty::{Embed, Model};
+use tokio::{
+    sync::{
+        RwLock, broadcast,
+        watch::{Receiver, Sender},
+    },
+    task::JoinHandle,
+};
+use topcoat::context::{Cx, context};
 
-pub trait Downloader: Send {
-    fn id(&self) -> DownloadId;
-    fn subscribe(&self) -> AnyReceiver<DownloadEvent>;
-    fn start_bg(&self, cx: &Cx);
-    fn has_extract_step(&self) -> bool;
-    fn name(&self) -> String;
+#[derive(Debug, Clone, Model)]
+pub struct Download {
+    #[key]
+    pub id: DownloadPKey,
+    #[auto]
+    pub created_at: Timestamp,
+    #[auto]
+    pub updated_at: Timestamp,
+    #[default(false)]
+    pub is_downloaded: bool,
+}
 
-    fn record(&self, cx: &Cx) -> impl Future<Output = toasty::Result<Download>> + Send {
-        let id = self.id();
-        async move { Download::get_or_create(cx, id).await }
+impl Download {
+    #[allow(private_bounds)]
+    pub async fn start(cx: &Cx, downloader: impl Downloader) -> anyhow::Result<()> {
+        let observable_download = DownloadRegistry::cx(cx).get(cx, downloader.id()).await?;
+
+        let result = downloader.start_unregistered(observable_download.read().await.sender().clone()).await;
+
+        let mut download = observable_download.write().await;
+        download.update().is_downloaded(result.is_ok()).exec(&mut db(cx)).await?;
+        download.is_downloaded = result.is_ok();
+
+        Ok(())
     }
 
-    fn record_db(&self, db: &mut Db) -> impl Future<Output = toasty::Result<Download>> + Send {
-        let id = self.id();
-        async move { Download::get_or_create_db(db, id).await }
+    #[allow(private_bounds)]
+    pub fn start_bg(cx: &Cx, downloader: impl Downloader + Sync + 'static) -> JoinHandle<anyhow::Result<()>> {
+        let cx = cx.clone();
+        tokio::spawn(async move { Download::start(&cx, downloader).await })
+    }
+
+    pub async fn subscribe(cx: &Cx, downloader: &impl DownloaderId) -> anyhow::Result<Receiver<DownloadEvent>> {
+        Self::subscribe_by_id(cx, downloader.id()).await
+    }
+
+    pub async fn subscribe_by_id(cx: &Cx, id: DownloadId) -> anyhow::Result<Receiver<DownloadEvent>> {
+        DownloadRegistry::cx(cx).subscribe(cx, id).await
     }
 }
+
+// ------ trait ------
+
+pub trait DownloaderId: Send + Clone {
+    fn id(&self) -> DownloadId;
+    fn name(&self) -> String;
+    fn has_extract_step(&self) -> bool;
+}
+
+trait Downloader: DownloaderId {
+    fn start_unregistered(&self, sender: Sender<DownloadEvent>) -> impl Future<Output = anyhow::Result<()>> + Send;
+}
+
+#[derive(Debug)]
+pub enum AnyReceiver<T> {
+    Broadcast(broadcast::Receiver<T>),
+    Watch(Receiver<T>, /* initial_pending */ bool),
+}
+
+impl<T: Clone> AnyReceiver<T> {
+    pub async fn recv_latest(&mut self) -> Option<T> {
+        match self {
+            Self::Broadcast(receiver) => Self::broadcast_recv_latest(receiver).await,
+            Self::Watch(receiver, initial_pending) => Self::watch_recv_latest(receiver, initial_pending).await,
+        }
+    }
+
+    async fn broadcast_recv_latest(receiver: &mut broadcast::Receiver<T>) -> Option<T> {
+        use broadcast::error::{RecvError, TryRecvError};
+
+        let mut latest = loop {
+            match receiver.recv().await {
+                Ok(value) => break value,
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return None,
+            }
+        };
+
+        loop {
+            match receiver.try_recv() {
+                Ok(value) => latest = value,
+                Err(TryRecvError::Lagged(_)) => continue,
+                Err(TryRecvError::Empty | TryRecvError::Closed) => return Some(latest),
+            }
+        }
+    }
+
+    async fn watch_recv_latest(receiver: &mut Receiver<T>, initial_pending: &mut bool) -> Option<T> {
+        if *initial_pending {
+            *initial_pending = false;
+        } else {
+            receiver.changed().await.ok()?;
+        }
+        Some((*receiver.borrow_and_update()).clone())
+    }
+}
+
+impl<T> From<broadcast::Receiver<T>> for AnyReceiver<T> {
+    fn from(receiver: broadcast::Receiver<T>) -> Self {
+        Self::Broadcast(receiver)
+    }
+}
+
+impl<T> From<Receiver<T>> for AnyReceiver<T> {
+    fn from(receiver: Receiver<T>) -> Self {
+        Self::Watch(receiver, true)
+    }
+}
+
+// ------ Indentifiers ------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, IsVariant, Embed, Serialize, Deserialize, Display)]
 pub enum DownloadId {
+    #[display("Depot")]
     Depot,
-    DepotApp { app_id: u32 },
-    DepotWorkshop { workshop_id: u64 },
-    Http { hash: u64 },
+    #[display("Depot App: {_0}")]
+    DepotApp(u32),
+    #[display("Depot Workshop: {_0}")]
+    DepotWorkshop(u64),
+    #[display("Http: {_0}")]
+    Http(u64),
 }
 
-impl From<DownloadId> for AnySender<DownloadEvent> {
-    fn from(value: DownloadId) -> Self {
-        match value {
-            DownloadId::Depot => AnySender::new_watch(DownloadEvent::Uninitialized),
-            DownloadId::DepotApp { .. } => AnySender::new_watch(DownloadEvent::Uninitialized),
-            DownloadId::DepotWorkshop { .. } => AnySender::new_watch(DownloadEvent::Uninitialized),
-            DownloadId::Http { .. } => AnySender::new_watch(DownloadEvent::Uninitialized),
-        }
+impl DownloadId {
+    pub fn to_pkey(self) -> DownloadPKey {
+        self.into()
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Embed, Serialize, Deserialize, Display)]
+pub struct DownloadPKey(String);
+
+impl From<DownloadId> for DownloadPKey {
+    fn from(value: DownloadId) -> Self {
+        Self(value.to_string())
+    }
+}
+
+// ------ Observability ------
+
+#[derive(Debug, Clone, Deref, DerefMut)]
+pub struct ObservableDownload(
+    #[deref]
+    #[deref_mut]
+    Download,
+    Sender<DownloadEvent>,
+);
+
+impl ObservableDownload {
+    fn sender(&self) -> &Sender<DownloadEvent> {
+        &self.1
+    }
+
+    fn subscribe(&self) -> Receiver<DownloadEvent> {
+        self.1.subscribe()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct DownloadRegistry(tokio::sync::Mutex<HashMap<DownloadId, Arc<RwLock<ObservableDownload>>>>);
+
+impl DownloadRegistry {
+    fn cx(cx: &Cx) -> &Self {
+        context(cx)
+    }
+
+    async fn get(&self, cx: &Cx, id: DownloadId) -> anyhow::Result<Arc<RwLock<ObservableDownload>>> {
+        let mut jobs = self.0.lock().await;
+        if let Some(download) = jobs.get(&id) {
+            return Ok(download.clone());
+        }
+
+        let download = Self::new_entry(cx, id).await?;
+        jobs.insert(id, download.clone());
+        Ok(download)
+    }
+
+    async fn subscribe(&self, cx: &Cx, id: DownloadId) -> anyhow::Result<Receiver<DownloadEvent>> {
+        let mut jobs = self.0.lock().await;
+        if let Some(download) = jobs.get(&id) {
+            return Ok(download.read().await.subscribe());
+        }
+
+        let download = Self::new_entry(cx, id).await?;
+        let receiver = download.read().await.subscribe();
+        jobs.insert(id, download);
+        Ok(receiver)
+    }
+
+    async fn new_entry(cx: &Cx, id: impl Into<DownloadPKey>) -> anyhow::Result<Arc<RwLock<ObservableDownload>>> {
+        let id = id.into();
+
+        let download = match Download::get_by_id(&mut db(cx), id.clone()).await {
+            Ok(value) => Ok(value),
+            Err(err) if err.is_record_not_found() => toasty::create!(Download { id }).exec(&mut db(cx)).await,
+            Err(err) => Err(err),
+        }?;
+
+        let sender = Sender::new(DownloadEvent::Uninitialized);
+
+        Ok(Arc::new(RwLock::new(ObservableDownload(download, sender))))
+    }
+}
+
+// ------ Events ------
 
 #[derive(Debug, Clone, Default, IsVariant)]
 pub enum DownloadEvent {
@@ -146,178 +318,45 @@ impl Default for DownloadEventSnapshot {
     }
 }
 
-#[derive(Clone, Debug, Embed)]
-pub struct DownloadKey(String);
+#[cfg(test)]
+mod tests {
+    use super::AnyReceiver;
+    use futures_util::FutureExt as _;
+    use tokio::sync::{broadcast, watch};
 
-impl From<DownloadId> for DownloadKey {
-    fn from(value: DownloadId) -> Self {
-        DownloadKey(value.to_string())
+    #[tokio::test]
+    async fn watch_returns_current_value_then_waits_for_updates() {
+        let sender = watch::Sender::new(0);
+        sender.send_replace(1);
+        let mut receiver = AnyReceiver::from(sender.subscribe());
+        assert_eq!(receiver.recv_latest().now_or_never(), Some(Some(1)));
+        assert!(receiver.recv_latest().now_or_never().is_none());
+
+        let mut updates_only = AnyReceiver::Watch(sender.subscribe(), false);
+        assert!(updates_only.recv_latest().now_or_never().is_none());
+
+        sender.send_replace(2);
+        sender.send_replace(3);
+        assert_eq!(receiver.recv_latest().now_or_never(), Some(Some(3)));
+        assert_eq!(updates_only.recv_latest().now_or_never(), Some(Some(3)));
+        assert!(receiver.recv_latest().now_or_never().is_none());
+
+        drop(sender);
+        assert_eq!(receiver.recv_latest().now_or_never(), Some(None));
     }
-}
 
-#[derive(Debug, Clone, Model)]
-pub struct Download {
-    #[key]
-    pub id: DownloadKey,
-    #[auto]
-    pub created_at: Timestamp,
-    #[auto]
-    pub updated_at: Timestamp,
-    #[default(false)]
-    pub is_downloaded: bool,
-}
+    #[tokio::test]
+    async fn broadcast_skips_lag_and_returns_the_latest_queued_value() {
+        let (sender, receiver) = broadcast::channel(2);
+        let mut receiver = AnyReceiver::from(receiver);
+        assert!(receiver.recv_latest().now_or_never().is_none());
 
-impl Download {
-    pub async fn get_or_create_db(db: &mut Db, id: impl Into<DownloadKey>) -> toasty::Result<Self> {
-        let id = id.into();
-        match Self::get_by_id(db, id.clone()).await {
-            Ok(value) => Ok(value),
-            Err(err) if err.is_record_not_found() => toasty::create!(Download { id }).exec(db).await,
-            Err(err) => Err(err),
+        for value in 1..=3 {
+            sender.send(value).unwrap();
         }
-    }
+        drop(sender);
 
-    pub async fn get_or_create(cx: &Cx, id: impl Into<DownloadKey>) -> toasty::Result<Self> {
-        Self::get_or_create_db(&mut db(cx), id).await
-    }
-
-    pub async fn register_download(cx: &Cx, id: impl Into<DownloadKey>, is_downloaded: bool) -> toasty::Result<()> {
-        Self::get_or_create(cx, id).await?.update().is_downloaded(is_downloaded).exec(&mut db(cx)).await
-    }
-}
-
-#[derive(Debug)]
-pub enum AnyReceiver<T: Debug> {
-    Broadcast(broadcast::Receiver<T>),
-    Watch(watch::Receiver<T>, /* initial_pending */ bool),
-}
-
-impl<T: Debug + Clone> AnyReceiver<T> {
-    #[tracing::instrument(level = "trace", skip_all, ret)]
-    pub async fn recv_latest(&mut self) -> Option<T> {
-        match self {
-            AnyReceiver::Broadcast(broadcast) => Self::broadcast_recv_latest(broadcast).await,
-            AnyReceiver::Watch(watch, initial_pending) => Self::watch_recv_latest(watch, initial_pending).await,
-        }
-    }
-
-    async fn broadcast_recv_latest(broadcast: &mut broadcast::Receiver<T>) -> Option<T> {
-        use tokio::sync::broadcast::error::{RecvError, TryRecvError};
-
-        let mut latest = loop {
-            match broadcast.recv().await {
-                Ok(event) => break event,
-                Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return None,
-            }
-        };
-
-        loop {
-            match broadcast.try_recv() {
-                Ok(event) => latest = event,
-                Err(TryRecvError::Lagged(_)) => continue,
-                Err(TryRecvError::Empty | TryRecvError::Closed) => return Some(latest),
-            }
-        }
-    }
-
-    async fn watch_recv_latest(watch: &mut watch::Receiver<T>, initial_pending: &mut bool) -> Option<T> {
-        if *initial_pending {
-            *initial_pending = false;
-            return Some(watch.borrow_and_update().clone());
-        }
-
-        watch.changed().await.ok()?;
-        Some((*watch.borrow_and_update()).clone())
-    }
-}
-
-impl<T: Debug> From<broadcast::Receiver<T>> for AnyReceiver<T> {
-    fn from(value: broadcast::Receiver<T>) -> Self {
-        Self::Broadcast(value)
-    }
-}
-
-impl<T: Debug> From<watch::Receiver<T>> for AnyReceiver<T> {
-    fn from(value: watch::Receiver<T>) -> Self {
-        Self::Watch(value, true)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum AnySender<T> {
-    Broadcast(broadcast::Sender<T>),
-    Watch(watch::Sender<T>),
-}
-
-impl<T: Debug + Clone> AnySender<T> {
-    pub fn new_broadcast() -> Self {
-        Self::Broadcast(broadcast::Sender::new(crate::STD_EVENT_BUFFER))
-    }
-
-    pub fn new_watch(init: T) -> Self {
-        Self::Watch(watch::Sender::new(init))
-    }
-}
-
-impl<T: Debug + Clone> AnySender<T> {
-    pub fn subscribe(&self) -> AnyReceiver<T> {
-        match self {
-            Self::Broadcast(tx) => AnyReceiver::Broadcast(tx.subscribe()),
-            Self::Watch(tx) => AnyReceiver::Watch(tx.subscribe(), true),
-        }
-    }
-
-    pub fn publish(&self, value: T) -> anyhow::Result<()> {
-        match self {
-            Self::Broadcast(tx) => {
-                tx.send(value).map(|_| ()).map_err(|err| anyhow!("Failed to broadcast a event: {err:?}"))
-            }
-            Self::Watch(tx) => {
-                tx.send_replace(value);
-                Ok(())
-            }
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct DownloadJobs(tokio::sync::Mutex<HashMap<DownloadId, AnySender<DownloadEvent>>>);
-
-impl DownloadJobs {
-    pub async fn start(&self, id: DownloadId) -> AnySender<DownloadEvent> {
-        let mut jobs = self.0.lock().await;
-        jobs.entry(id).or_insert_with(|| AnySender::from(id)).clone()
-    }
-
-    pub async fn subscribe(&self, id: DownloadId) -> AnyReceiver<DownloadEvent> {
-        let mut jobs = self.0.lock().await;
-        jobs.entry(id).or_insert_with(|| AnySender::from(id)).subscribe()
-    }
-}
-
-#[allow(dead_code)]
-pub fn readable_bytes(current: f32, total: f32, bits: bool) -> String {
-    const BYTE_UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
-    const BIT_UNITS: [&str; 6] = ["b", "Kb", "Mb", "Gb", "Tb", "Pb"];
-
-    let units = if bits { BIT_UNITS } else { BYTE_UNITS };
-    let (current, total) = if bits { (current * 8f32, total * 8f32) } else { (current, total) };
-
-    let mut size = total as f64;
-    let mut unit = 0;
-    while size >= 1000.0 && unit < units.len() - 1 {
-        size /= 1000.0;
-        unit += 1;
-    }
-
-    let divisor = 1000f64.powi(unit as i32);
-    let current_scaled = current as f64 / divisor;
-    let total_scaled = total as f64 / divisor;
-
-    if unit == 0 {
-        format!("{} of {} {}", current, total, units[unit])
-    } else {
-        format!("{:.2} of {:.2} {}", current_scaled, total_scaled, units[unit])
+        assert_eq!(receiver.recv_latest().now_or_never(), Some(Some(3)));
+        assert_eq!(receiver.recv_latest().now_or_never(), Some(None));
     }
 }

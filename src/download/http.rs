@@ -1,6 +1,6 @@
 use super::{DownloadEvent, Downloader};
 use crate::TMP_FOLDER;
-use crate::download::{AnyReceiver, AnySender, Download, DownloadId, DownloadJobs};
+use crate::download::{DownloadId, DownloaderId};
 use anyhow::{Result, bail};
 use derive_more::{Deref, DerefMut};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -13,14 +13,14 @@ use std::{
 use stream_download::{StreamDownload, storage::temp::TempStorageProvider};
 use tempfile::NamedTempFile;
 use tokio::fs;
+use tokio::sync::watch::Sender;
 use tokio::{fs::create_dir_all, task::spawn_blocking};
-use topcoat::context::{Cx, context};
 use tracing::{debug, info, instrument};
 use typed_builder::TypedBuilder;
 use zip::ZipArchive;
 
-#[derive(TypedBuilder)]
-pub struct HttpDownloadOptions {
+#[derive(Debug, Clone, TypedBuilder)]
+pub struct HttpDownload {
     #[builder(setter(into))]
     url: String,
     #[builder(setter(into))]
@@ -37,77 +37,28 @@ pub struct HttpDownloadOptions {
     make_executable: bool,
 }
 
-#[derive(Clone)]
-pub struct HttpDownload {
-    url: String,
-    target: String,
-    pub name: String,
-    total_download_bytes: u64,
-    filename_in_archive: Option<String>,
-    remove_target: bool,
-    make_executable: bool,
-    sender: AnySender<DownloadEvent>,
-}
-
-impl HttpDownload {
-    pub fn options() -> HttpDownloadOptionsBuilder {
-        HttpDownloadOptions::builder()
-    }
-
-    pub async fn build_options(cx: &Cx, options: impl Into<HttpDownloadOptions>) -> Self {
-        let HttpDownloadOptions {
-            url,
-            target,
-            name,
-            total_download_bytes,
-            filename_in_archive,
-            remove_target,
-            make_executable,
-        } = options.into();
-
-        let sender = context::<DownloadJobs>(cx).start(id_from_name(&name)).await;
-
-        Self { url, target, name, total_download_bytes, filename_in_archive, remove_target, make_executable, sender }
-    }
-}
-
 #[derive(Deref, DerefMut)]
 struct Publisher {
     has_extract_step: bool,
     total_download_bytes: u64,
     #[deref]
     #[deref_mut]
-    inner: AnySender<DownloadEvent>,
+    inner: Sender<DownloadEvent>,
 }
 
 /// Methods
 impl HttpDownload {
-    #[instrument(level = "info", name = "HttpDownload::start", skip_all, fields(name = %self.name, url = %self.url), ret, err)]
-    pub async fn start(self, cx: &Cx) -> Result<File> {
-        info!("Starting");
-        let id = self.id();
-
-        let result = match self.filename_in_archive.as_ref() {
-            Some(filename_in_archive) => self.start_with_extract(filename_in_archive).await,
-            None => self.start_without_extract().await,
-        };
-
-        Download::register_download(cx, id, result.is_ok()).await?;
-
-        result
-    }
-
-    async fn start_with_extract(&self, filename_in_archive: &str) -> Result<File> {
-        let tmp_zip_file = download(&self.url, self.publisher()).await?;
+    async fn start_with_extract(&self, filename_in_archive: &str, sender: Sender<DownloadEvent>) -> Result<File> {
+        let tmp_zip_file = download(&self.url, self.publisher(&sender)).await?;
 
         let archive = zip::ZipArchive::new(tmp_zip_file)?;
-        let tmp_file = extract(archive, filename_in_archive, &self.target, self.publisher()).await?;
+        let tmp_file = extract(archive, filename_in_archive, &self.target, self.publisher(&sender)).await?;
 
         self.persist(tmp_file).await
     }
 
-    async fn start_without_extract(&self) -> Result<File> {
-        let tmp_file = download(&self.url, self.publisher()).await?;
+    async fn start_without_extract(&self, sender: Sender<DownloadEvent>) -> Result<File> {
+        let tmp_file = download(&self.url, self.publisher(&sender)).await?;
         self.persist(tmp_file).await
     }
 
@@ -126,11 +77,11 @@ impl HttpDownload {
         Ok(file)
     }
 
-    fn publisher(&self) -> Publisher {
+    fn publisher(&self, sender: &Sender<DownloadEvent>) -> Publisher {
         Publisher {
             has_extract_step: self.filename_in_archive.is_some(),
             total_download_bytes: self.total_download_bytes,
-            inner: self.sender.clone(),
+            inner: sender.clone(),
         }
     }
 }
@@ -138,30 +89,32 @@ impl HttpDownload {
 fn id_from_name(name: &str) -> DownloadId {
     let mut hasher = DefaultHasher::new();
     name.hash(&mut hasher);
-    DownloadId::Http { hash: hasher.finish() }
+    DownloadId::Http(hasher.finish())
 }
 
-impl Downloader for HttpDownload {
+impl DownloaderId for HttpDownload {
     fn id(&self) -> DownloadId {
         id_from_name(&self.name)
     }
 
-    fn subscribe(&self) -> AnyReceiver<DownloadEvent> {
-        self.sender.subscribe()
-    }
-
-    fn start_bg(&self, cx: &Cx) {
-        let cx = cx.clone();
-        let download = self.clone();
-        tokio::spawn(async move { download.start(&cx).await });
+    fn name(&self) -> String {
+        self.name.clone()
     }
 
     fn has_extract_step(&self) -> bool {
         self.filename_in_archive.is_some()
     }
+}
 
-    fn name(&self) -> String {
-        self.name.clone()
+impl Downloader for HttpDownload {
+    #[instrument(level = "info", name = "HttpDownload::start", skip_all, fields(name = %self.name, url = %self.url), ret, err)]
+    async fn start_unregistered(&self, sender: Sender<DownloadEvent>) -> Result<()> {
+        info!("Starting");
+        match self.filename_in_archive.as_ref() {
+            Some(filename_in_archive) => self.start_with_extract(filename_in_archive, sender).await,
+            None => self.start_without_extract(sender).await,
+        }?;
+        Ok(())
     }
 }
 
@@ -204,7 +157,7 @@ async fn extract(
                 0 => DownloadEvent::Completed { downloaded_bytes_total: Some(p.total_download_bytes) },
                 _ => DownloadEvent::Extracting { percent, downloaded_bytes_total: Some(p.total_download_bytes) },
             };
-            let _ = p.publish(event);
+            let _ = p.send(event);
 
             if bytes_read == 0 {
                 break;
@@ -257,7 +210,7 @@ async fn download(url: impl ToString + Debug, p: Publisher) -> Result<NamedTempF
                     downloaded_bytes_total: Some(p.total_download_bytes),
                 },
             };
-            let _ = p.publish(event);
+            let _ = p.send(event);
 
             if bytes_read == 0 {
                 break;

@@ -1,16 +1,13 @@
 use crate::components::progress::*;
-use crate::db::db;
-use crate::download::{AnyReceiver, Download, DownloadEvent, DownloadId, DownloadJobs, DownloadKey, HttpDownload};
-use crate::tw;
-use crate::{
-    components::{
-        button::{ButtonType, button},
-        fieldset::fieldset,
-    },
-    download::Downloader,
+use crate::components::{
+    button::{ButtonType, button},
+    fieldset::fieldset,
 };
+use crate::db::db;
+use crate::download::{AnyReceiver, Download, DownloadEvent, DownloadId, HttpDownload};
+use crate::tw;
 use derive_more::IsVariant;
-use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use topcoat::Error;
 use topcoat::context::{self, context};
 use topcoat::runtime::{ProcedureSurrogate, Surrogated, TypedProcedure, signal};
 use topcoat::view::EmitToken;
@@ -59,14 +56,14 @@ where
     let start = signal(cx, || false);
     let form_warning = signal(cx, || false);
     let start_button = match start_button.is_enabled_for_undownloaded()
-        && Download::get_by_id(&mut db(cx), DownloadKey::from(id)).await.map(|v| v.is_downloaded).unwrap_or_default()
+        && Download::get_by_id(&mut db(cx), id.to_pkey()).await.map(|v| v.is_downloaded).unwrap_or_default()
     {
         true => DownloadProgressBtn::Done,
         false if start_button.is_enabled_for_undownloaded() => DownloadProgressBtn::Enabled,
         false => start_button,
     };
-    let download_events1 = (*context::<DownloadJobs>(cx)).subscribe(id).await;
-    let download_events2 = (*context::<DownloadJobs>(cx)).subscribe(id).await;
+    let download_events1 = Download::subscribe_by_id(cx, id).await.map_err(Error::from_anyhow)?;
+    let download_events2 = Download::subscribe_by_id(cx, id).await.map_err(Error::from_anyhow)?;
 
     // Ok(live! {})
     Ok(view! {
@@ -122,24 +119,38 @@ where
         if !connected(cx) {
             // todo, see if can be replaced with return Ok(EmitToken) or return emit!{}... if not then try emitting a daisyui skeleton
             return emit! {
-                match start_button.is_done() {
-                    true => "Done ",
-                    false => "Start",
-                }
-                <input
-                    type="checkbox"
-                    class=(class!(
-                        "checkbox checkbox-success checkbox-sm",
-                        "invisible" if !start_button.is_done(),
-                    ))
-                    checked=((start_button.is_done()).then_some("checked"))
-                    value=((start_button.is_done()).then_some("true"))
-                    name=(form_marker)
-                    required=(form_marker.is_some().then_some("true"))
-                    @invalid=$(async |_e: Event| {
-                        form_warning.set(true);
-                    })
-                />
+                button(
+                    ty: ButtonType::Button,
+                    disabled: start_button.is_done(),
+                    attrs: attributes! {
+                        class=(class!("mt-2"))
+                        @click=$(async |_e: Event| {
+                            form_warning.set(false);
+                            procedure().await;
+                        })
+                        if start.get() || start_button.is_done() {
+                            disabled="true"
+                        }
+                    },
+                    match start_button.is_done() {
+                        true => "Done ",
+                        false => "Start ",
+                    }
+                    <input
+                        type="checkbox"
+                        class=(class!(
+                            "checkbox checkbox-success checkbox-sm",
+                            "invisible" if !start_button.is_done(),
+                        ))
+                        checked=(start_button.is_done().then_some("checked"))
+                        value=(start_button.is_done().then_some("true"))
+                        name=(form_marker)
+                        required=(form_marker.is_some().then_some("true"))
+                        @invalid=$(async |_e: Event| {
+                            form_warning.set(true);
+                        })
+                    />
+                )
             };
         }
 

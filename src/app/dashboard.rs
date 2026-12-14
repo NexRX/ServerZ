@@ -1,12 +1,13 @@
 use crate::components::prelude::*;
 use crate::dayz::{self, DayZRuntimeState};
-use crate::download::Downloader;
+use crate::download::{AnyReceiver, Download, DownloadEvent};
 use crate::guard::Guard as _;
 use crate::steam::Steam;
 use anyhow::bail;
+use topcoat::Error;
 use topcoat::router::error::RedirectError;
 use topcoat::runtime::{Event, connected, procedure};
-use topcoat::view::{attributes, class, emit, live};
+use topcoat::view::{attributes, emit, live};
 use topcoat::{
     Result,
     context::{Cx, context},
@@ -49,21 +50,14 @@ async fn start_btn(cx: &Cx) -> Result<impl View> {
     let state = context::<DayZRuntimeState>(cx);
     let mut lifecycle = state.lifecycle.subscribe();
     Ok(live! {
-        if !connected(cx) { // Required to end initial render and start stream
-            let lifecycle = {
-                let guard = lifecycle.borrow();
-                *guard
-            };
-            return emit! { button(disabled: !lifecycle.is_stopped(), "Start") }
-        }
-
+        let is_connected = connected(cx);
         loop {
+            let current = *lifecycle.borrow_and_update();
+            let emitted = emit! { button(disabled: !current.is_stopped(), "Start") }?;
+            if !is_connected {
+                return Ok(emitted);
+            }
             lifecycle.changed().await?;
-            let lifecycle = {
-                let guard = lifecycle.borrow_and_update();
-                *guard
-            };
-            emit! { button(disabled: !lifecycle.is_stopped(), "Start") }?;
         }
     })
 }
@@ -72,10 +66,12 @@ async fn start_btn(cx: &Cx) -> Result<impl View> {
 async fn install_server(cx: &Cx) -> Result<()> {
     let steam = dashboard_guard(cx).await?;
     let state = (*context::<DayZRuntimeState>(cx)).clone();
+    let dl = steam.download_app(dayz::SERVER_APPID, dayz::SERVER_PATH);
+    let sub = Download::subscribe(cx, &dl).await.map_err(Error::from_anyhow)?;
+    state.install_events.send_replace(DownloadEvent::Uninitialized);
     state.lifecycle.send(dayz::Lifecycle::Installing)?;
 
-    let dl = steam.download_app(dayz::SERVER_APPID, dayz::SERVER_PATH);
-    let mut sub = dl.subscribe();
+    let mut sub = AnyReceiver::Watch(sub, false);
     tokio::spawn(async move {
         while let Some(event) = sub.recv_latest().await {
             match state.install_events.send(event) {
@@ -89,7 +85,7 @@ async fn install_server(cx: &Cx) -> Result<()> {
         Ok(())
     });
 
-    match dl.start(cx).await {
+    match Download::start(cx, dl).await {
         Ok(_) => state.lifecycle.send(dayz::Lifecycle::Stopped)?,
         Err(_) => state.lifecycle.send(dayz::Lifecycle::InstallFailed)?,
     };
@@ -103,37 +99,24 @@ async fn install_btn(cx: &Cx) -> Result<impl View> {
 
     let state = context::<DayZRuntimeState>(cx);
     let mut lifecycle = state.lifecycle.subscribe();
-    let install_events = state.install_events.subscribe();
+    let mut install_events = state.install_events.subscribe();
 
     Ok(live! {
-        if !connected(cx) {
-            let lifecycle = {
-                let guard = lifecycle.borrow_and_update();
-                *guard
-            };
-            return emit! {
-                button(
-                    disabled: !lifecycle.is_uninstalled(),
-                    attrs: attributes!(
-                        @click=$(async |_e: Event| {
-                            install_server().await;
-                        })
-                    ),
-                    "Install"
-                )
-            };
-        }
-
+        let is_connected = connected(cx);
         loop {
-            lifecycle.changed().await?;
-            let lifecycle = {
-                let guard = lifecycle.borrow_and_update();
-                *guard
+            let current = *lifecycle.borrow_and_update();
+            let percent = match &*install_events.borrow_and_update() {
+                DownloadEvent::Downloading { percent, .. } | DownloadEvent::Extracting {
+                    percent,
+                    ..
+                } => Some(*percent),
+                DownloadEvent::Completed { .. } => Some(100.0),
+                _ => None,
             };
 
-            emit! {
+            let emitted = emit! {
                 button(
-                    disabled: !lifecycle.is_uninstalled(),
+                    disabled: !current.is_uninstalled(),
                     attrs: attributes!(
                         @click=$(async |_e: Event| {
                             install_server().await;
@@ -142,19 +125,27 @@ async fn install_btn(cx: &Cx) -> Result<impl View> {
                     "Install"
                 )
 
-                <div class=(class!("toast", "hidden" if !lifecycle.is_installing()))>
-                    <div
-                        class=(class!(
-                            "alert",
-                            "alert-info" if lifecycle.is_installing(),
-                            "alert-info" if lifecycle.is_stopped(),
-                        ))
-                    >
-                        <span>"Installing"</span>
-                        download_progress(watch: install_events.clone())
+                if current.is_installing() {
+                    <div class="toast">
+                        <div class="alert alert-info">
+                            <span>"Installing"</span>
+                            progress(
+                                value: percent.unwrap_or_default(),
+                                loading: percent.is_none(),
+                                attrs: attributes!(class="w-48")
+                            )
+                        </div>
                     </div>
-                </div>
+                }
             }?;
+
+            if !is_connected {
+                return Ok(emitted);
+            }
+            tokio::select! {
+                changed = lifecycle.changed() => changed?,
+                changed = install_events.changed(), if current.is_installing() => changed?,
+            }
         }
     })
 }

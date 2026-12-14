@@ -1,12 +1,12 @@
-use crate::download::{AnyReceiver, AnySender, Download, DownloadEvent, DownloadId, Downloader};
+use crate::download::{DownloadEvent, DownloadId, Downloader, DownloaderId};
 use anyhow::{Result, anyhow, bail};
 use std::{collections::HashSet, process::Stdio};
 use tokio::{
     fs::{canonicalize, create_dir_all},
     io::{AsyncBufReadExt as _, BufReader, Lines},
     process::{Child, ChildStdout, Command},
+    sync::watch::Sender,
 };
-use topcoat::context::Cx;
 use tracing::{info, instrument, trace};
 use typed_builder::TypedBuilder;
 
@@ -17,24 +17,12 @@ pub struct DepotAppDownload {
     steam_username: String,
     #[builder(setter(into))]
     current_dir: String,
-    #[builder(default_code = "AnySender::new_broadcast()", setter(skip))]
-    sender: AnySender<DownloadEvent>,
 }
 
 // Methods
 impl DepotAppDownload {
-    #[instrument(level = "info", name = "DepotAppDownload::start", skip_all, ret, err)]
-    pub async fn start(&self, cx: &Cx) -> Result<()> {
-        info!("Starting");
-
-        let result = self.download_app().await;
-        Download::register_download(cx, self.id(), result.is_ok()).await?;
-
-        result
-    }
-
     #[instrument(level = "debug", skip_all, err)]
-    async fn download_app(&self) -> Result<()> {
+    async fn download_app(&self, sender: Sender<DownloadEvent>) -> Result<()> {
         let (mut child, mut lines) = self.spawn_app_dl(false).await?;
         let mut depot_keys_remaining: HashSet<String> = HashSet::with_capacity(3);
 
@@ -54,7 +42,7 @@ impl DepotAppDownload {
                     .map_err(|_| anyhow!("progress couldn't be parsed"))
                     .map(|v: f32| if v != 0f32 && remaining != 0 { v / remaining as f32 } else { 0f32 })?;
 
-                self.sender.publish(DownloadEvent::Downloading {
+                sender.send(DownloadEvent::Downloading {
                     current_file: split.next().ok_or(anyhow!("no file in line"))?.to_owned(),
                     percent,
                     downloaded_bytes: None,
@@ -90,14 +78,13 @@ impl DepotAppDownload {
                     .map_err(|_| anyhow!("bytes couldn't be parsed (a)"))?;
                 // let total_uncompressed: u64 = split.nth(5).ok_or_else(|| anyhow!("no bytes in line part (b)"))?.replace("(", "").parse().map_err(|_| anyhow!("bytes couldn't be parsed (b)"))?;
 
-                self.sender
-                    .publish(DownloadEvent::Completed { downloaded_bytes_total: (total != 0).then_some(total) })?;
+                sender.send(DownloadEvent::Completed { downloaded_bytes_total: (total != 0).then_some(total) })?;
             }
         }
 
         if !child.wait().await?.success() {
             const MESSAGE: &str = "Download finished but depot exited unsuccessfully";
-            self.sender.publish(DownloadEvent::Failed { message: MESSAGE.to_string() })?;
+            sender.send(DownloadEvent::Failed { message: MESSAGE.to_string() })?;
             bail!("Failed depot download: {MESSAGE}");
         }
         Ok(())
@@ -129,26 +116,24 @@ impl DepotAppDownload {
     }
 }
 
-impl Downloader for DepotAppDownload {
+impl DownloaderId for DepotAppDownload {
     fn id(&self) -> DownloadId {
-        DownloadId::DepotApp { app_id: self.app_id }
+        DownloadId::DepotApp(self.app_id)
     }
 
-    fn subscribe(&self) -> AnyReceiver<DownloadEvent> {
-        self.sender.subscribe()
-    }
-
-    fn start_bg(&self, cx: &Cx) {
-        let cx = cx.clone();
-        let depot = self.clone();
-        tokio::spawn(async move { depot.start(&cx).await });
+    fn name(&self) -> String {
+        format!("App ID: {}", self.app_id)
     }
 
     fn has_extract_step(&self) -> bool {
         false
     }
+}
 
-    fn name(&self) -> String {
-        format!("App ID: {}", self.app_id)
+impl Downloader for DepotAppDownload {
+    #[instrument(level = "info", name = "DepotAppDownload::start", skip_all, ret, err)]
+    async fn start_unregistered(&self, sender: Sender<DownloadEvent>) -> Result<()> {
+        info!("Starting");
+        self.download_app(sender).await
     }
 }
