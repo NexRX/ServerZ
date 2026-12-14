@@ -1,11 +1,10 @@
-use crate::download::{Download, DownloadEvent, Downloader};
+use crate::download::{AnyReceiver, AnySender, Download, DownloadEvent, DownloadId, Downloader};
 use anyhow::{Result, anyhow, bail};
-use std::{process::Stdio, sync::Arc};
+use std::{collections::HashSet, process::Stdio};
 use tokio::{
     fs::{canonicalize, create_dir_all},
     io::{AsyncBufReadExt as _, BufReader, Lines},
     process::{Child, ChildStdout, Command},
-    sync::broadcast::{Receiver, Sender},
 };
 use topcoat::context::Cx;
 use tracing::{info, instrument, trace};
@@ -18,8 +17,8 @@ pub struct DepotAppDownload {
     steam_username: String,
     #[builder(setter(into))]
     current_dir: String,
-    #[builder(default_code = "tokio::sync::broadcast::channel(crate::STD_EVENT_BUFFER).0", setter(skip))]
-    eventbus: Sender<DownloadEvent>,
+    #[builder(default_code = "AnySender::new_broadcast()", setter(skip))]
+    sender: AnySender<DownloadEvent>,
 }
 
 // Methods
@@ -27,10 +26,9 @@ impl DepotAppDownload {
     #[instrument(level = "info", name = "DepotAppDownload::start", skip_all, ret, err)]
     pub async fn start(&self, cx: &Cx) -> Result<()> {
         info!("Starting");
-        let id = self.id();
 
         let result = self.download_app().await;
-        Download::register_download(cx, &id, result.is_ok()).await?;
+        Download::register_download(cx, self.id(), result.is_ok()).await?;
 
         result
     }
@@ -38,50 +36,68 @@ impl DepotAppDownload {
     #[instrument(level = "debug", skip_all, err)]
     async fn download_app(&self) -> Result<()> {
         let (mut child, mut lines) = self.spawn_app_dl(false).await?;
-        let name = Arc::from(self.name());
+        let mut depot_keys_remaining: HashSet<String> = HashSet::with_capacity(3);
 
         while let Some(line) = lines.next_line().await? {
             tracing::trace!(?line, "New line");
 
             // e.g. " 99.12% depots/223354/26220720/mpmissions/dayzOffline.sakhal/mapgroupdirt.xml"
             if line.contains("% depot") {
+                let remaining = depot_keys_remaining.len();
+
                 let mut split = line.trim_start().split(' ');
-                let current: f32 = split
+                let percent = split
                     .next()
                     .ok_or_else(|| anyhow!("no progress in line"))?
                     .replace("%", "")
                     .parse()
-                    .map_err(|_| anyhow!("progress couldn't be parsed"))?;
-                let current_file = Arc::from(split.next().ok_or(anyhow!("no file in line"))?.to_owned());
-                self.eventbus.send(DownloadEvent::Downloading {
-                    name: Arc::clone(&name),
-                    current_file,
-                    current,
-                    total: 100f32,
+                    .map_err(|_| anyhow!("progress couldn't be parsed"))
+                    .map(|v: f32| if v != 0f32 && remaining != 0 { v / remaining as f32 } else { 0f32 })?;
+
+                self.sender.publish(DownloadEvent::Downloading {
+                    current_file: split.next().ok_or(anyhow!("no file in line"))?.to_owned(),
+                    percent,
+                    downloaded_bytes: None,
+                    downloaded_bytes_total: None,
                     has_extract_step: false,
                 })?;
             }
 
-            // e.g. "Total downloaded: 2284736752 bytes (5790734490 bytes uncompressed) from 2 depots"
+            // e.g. "Got depot key for 223351 result: OK"
+            if line.contains("Got depot key for") {
+                depot_keys_remaining
+                    .insert(line.split(' ').nth(4).ok_or(anyhow!("Unable to parse depot key"))?.to_string());
+            }
+
+            // e.g. "100.00% depots/223354/27117878/mpmissions/dayzOffline.sakhal/mapgroupdirt.xml"
+            if line.starts_with("100.00% depots/") {
+                let key = line
+                    .split(' ')
+                    .nth(1)
+                    .ok_or(anyhow!("Unable to parse completed depot key"))?
+                    .split('/')
+                    .nth(1)
+                    .ok_or(anyhow!("Unable to parse completed depot key from path"))?;
+                depot_keys_remaining.remove(key);
+            }
+
             if line.starts_with("Total downloaded:") {
                 let mut split = line.trim_start().split(' ');
-                let mut total: f32 = split
+                let total: u64 = split
                     .nth(2)
                     .ok_or_else(|| anyhow!("no bytes in line part (a)"))?
                     .parse()
                     .map_err(|_| anyhow!("bytes couldn't be parsed (a)"))?;
                 // let total_uncompressed: u64 = split.nth(5).ok_or_else(|| anyhow!("no bytes in line part (b)"))?.replace("(", "").parse().map_err(|_| anyhow!("bytes couldn't be parsed (b)"))?;
-                let name = format!("App ID {}", self.app_id);
-                if total == 0f32 {
-                    total = 100f32;
-                }
-                self.eventbus.send(DownloadEvent::Completed { name: Arc::from(name), total })?;
+
+                self.sender
+                    .publish(DownloadEvent::Completed { downloaded_bytes_total: (total != 0).then_some(total) })?;
             }
         }
 
         if !child.wait().await?.success() {
             const MESSAGE: &str = "Download finished but depot exited unsuccessfully";
-            self.eventbus.send(DownloadEvent::Failed { name, message: MESSAGE.to_string() })?;
+            self.sender.publish(DownloadEvent::Failed { message: MESSAGE.to_string() })?;
             bail!("Failed depot download: {MESSAGE}");
         }
         Ok(())
@@ -114,12 +130,12 @@ impl DepotAppDownload {
 }
 
 impl Downloader for DepotAppDownload {
-    fn id(&self) -> String {
-        format!("Depot: {}", self.app_id)
+    fn id(&self) -> DownloadId {
+        DownloadId::DepotApp { app_id: self.app_id }
     }
 
-    fn subscribe(&self) -> Receiver<DownloadEvent> {
-        self.eventbus.subscribe()
+    fn subscribe(&self) -> AnyReceiver<DownloadEvent> {
+        self.sender.subscribe()
     }
 
     fn start_bg(&self, cx: &Cx) {

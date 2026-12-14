@@ -5,11 +5,11 @@ pub mod setup;
 pub mod showcase;
 
 use crate::app::setup::ensure_setup;
-use crate::dayz::ServerState;
+use crate::dayz::DayZRuntimeState;
+use crate::download::DownloadJobs;
 use crate::features::app_menu::app_menu;
 use crate::guard::Guard;
 use crate::user::User;
-use reactive_stores::{ArcStore, Store};
 use toasty::Db;
 use topcoat::asset::asset;
 use topcoat::cookie::CookieLayer;
@@ -30,15 +30,16 @@ use tracing::trace;
 
 topcoat::router::not_found!();
 
-pub fn router(db: Db) -> Router {
-    module_router!()
+pub async fn router(mut db: Db) -> anyhow::Result<Router> {
+    Ok(module_router!()
         .discover()
-        .with(db)
         .assets(AssetBundle::load().unwrap())
         .layer(RuntimeLayer::new())
         .layer(CookieLayer::new())
-        .with(Store::new(ServerState { installed: false, running: false }))
-        .build()
+        .with(DayZRuntimeState::new(&mut db).await?)
+        .with(DownloadJobs::default())
+        .with(db)
+        .build())
 }
 
 #[layout]

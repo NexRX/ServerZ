@@ -1,10 +1,10 @@
 use super::{DownloadEvent, Downloader};
 use crate::TMP_FOLDER;
-use crate::download::Download;
+use crate::download::{AnyReceiver, AnySender, Download, DownloadId, DownloadJobs};
 use anyhow::{Result, bail};
 use derive_more::{Deref, DerefMut};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::os::unix::fs::PermissionsExt;
-use std::sync::Arc;
 use std::{fmt::Debug, fs::File};
 use std::{
     io::{ErrorKind, Read, Write},
@@ -13,46 +13,71 @@ use std::{
 use stream_download::{StreamDownload, storage::temp::TempStorageProvider};
 use tempfile::NamedTempFile;
 use tokio::fs;
-use tokio::sync::broadcast::error::{RecvError, TryRecvError};
-use tokio::{
-    fs::create_dir_all,
-    sync::broadcast::{self, Receiver, Sender},
-    task::spawn_blocking,
-};
-use topcoat::context::Cx;
+use tokio::{fs::create_dir_all, task::spawn_blocking};
+use topcoat::context::{Cx, context};
 use tracing::{debug, info, instrument};
 use typed_builder::TypedBuilder;
 use zip::ZipArchive;
 
-#[derive(TypedBuilder, Clone)]
-pub struct HttpDownload {
+#[derive(TypedBuilder)]
+pub struct HttpDownloadOptions {
     #[builder(setter(into))]
     url: String,
     #[builder(setter(into))]
     target: String,
     #[builder(setter(into))]
-    pub name: String,
+    name: String,
     #[builder(setter(into))]
-    total_download_bytes: f32,
+    total_download_bytes: u64,
     #[builder(default, setter(strip_option, into))]
     filename_in_archive: Option<String>,
     #[builder(default = true, setter(into))]
     remove_target: bool,
     #[builder(default = false, setter(into))]
     make_executable: bool,
+}
 
-    #[builder(default_code = "broadcast::channel(crate::STD_EVENT_BUFFER).0", setter(skip))]
-    eventbus: Sender<DownloadEvent>,
+#[derive(Clone)]
+pub struct HttpDownload {
+    url: String,
+    target: String,
+    pub name: String,
+    total_download_bytes: u64,
+    filename_in_archive: Option<String>,
+    remove_target: bool,
+    make_executable: bool,
+    sender: AnySender<DownloadEvent>,
+}
+
+impl HttpDownload {
+    pub fn options() -> HttpDownloadOptionsBuilder {
+        HttpDownloadOptions::builder()
+    }
+
+    pub async fn build_options(cx: &Cx, options: impl Into<HttpDownloadOptions>) -> Self {
+        let HttpDownloadOptions {
+            url,
+            target,
+            name,
+            total_download_bytes,
+            filename_in_archive,
+            remove_target,
+            make_executable,
+        } = options.into();
+
+        let sender = context::<DownloadJobs>(cx).start(id_from_name(&name)).await;
+
+        Self { url, target, name, total_download_bytes, filename_in_archive, remove_target, make_executable, sender }
+    }
 }
 
 #[derive(Deref, DerefMut)]
 struct Publisher {
-    name: Arc<str>,
     has_extract_step: bool,
-    total_download_bytes: f32,
+    total_download_bytes: u64,
     #[deref]
     #[deref_mut]
-    inner: Sender<DownloadEvent>,
+    inner: AnySender<DownloadEvent>,
 }
 
 /// Methods
@@ -67,7 +92,7 @@ impl HttpDownload {
             None => self.start_without_extract().await,
         };
 
-        Download::register_download(cx, &id, result.is_ok()).await?;
+        Download::register_download(cx, id, result.is_ok()).await?;
 
         result
     }
@@ -103,45 +128,26 @@ impl HttpDownload {
 
     fn publisher(&self) -> Publisher {
         Publisher {
-            name: Arc::from(self.name.to_owned()),
             has_extract_step: self.filename_in_archive.is_some(),
             total_download_bytes: self.total_download_bytes,
-            inner: self.eventbus.clone(),
+            inner: self.sender.clone(),
         }
     }
 }
 
-pub trait ReceiveLatest<T: Clone> {
-    fn receiver(&mut self) -> &mut Receiver<T>;
-
-    async fn recv_latest(&mut self) -> Option<T> {
-        let receiver = self.receiver();
-
-        let mut latest = loop {
-            match receiver.recv().await {
-                Ok(event) => break event,
-                Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return None,
-            }
-        };
-
-        loop {
-            match receiver.try_recv() {
-                Ok(event) => latest = event,
-                Err(TryRecvError::Lagged(_)) => continue,
-                Err(TryRecvError::Empty | TryRecvError::Closed) => return Some(latest),
-            }
-        }
-    }
+fn id_from_name(name: &str) -> DownloadId {
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    DownloadId::Http { hash: hasher.finish() }
 }
 
 impl Downloader for HttpDownload {
-    fn id(&self) -> String {
-        format!("HTTP: {}", self.name)
+    fn id(&self) -> DownloadId {
+        id_from_name(&self.name)
     }
 
-    fn subscribe(&self) -> Receiver<DownloadEvent> {
-        self.eventbus.subscribe()
+    fn subscribe(&self) -> AnyReceiver<DownloadEvent> {
+        self.sender.subscribe()
     }
 
     fn start_bg(&self, cx: &Cx) {
@@ -156,12 +162,6 @@ impl Downloader for HttpDownload {
 
     fn name(&self) -> String {
         self.name.clone()
-    }
-}
-
-impl<T: Clone> ReceiveLatest<T> for Receiver<T> {
-    fn receiver(&mut self) -> &mut Receiver<T> {
-        self
     }
 }
 
@@ -198,11 +198,13 @@ async fn extract(
             let bytes_read = file.read(&mut buf)?;
             current += bytes_read as f32;
 
+            let percent = if total == 0.0 { 0.0 } else { (current / total) * 100.0 };
+
             let event = match bytes_read {
-                0 => DownloadEvent::Completed { name: Arc::clone(&p.name), total },
-                _ => DownloadEvent::Extracting { name: Arc::clone(&p.name), current, total },
+                0 => DownloadEvent::Completed { downloaded_bytes_total: Some(p.total_download_bytes) },
+                _ => DownloadEvent::Extracting { percent, downloaded_bytes_total: Some(p.total_download_bytes) },
             };
-            let _ = p.send(event);
+            let _ = p.publish(event);
 
             if bytes_read == 0 {
                 break;
@@ -219,6 +221,8 @@ async fn extract(
 #[instrument(level = "debug", skip_all, ret, err)]
 async fn download(url: impl ToString + Debug, p: Publisher) -> Result<NamedTempFile> {
     let url = url.to_string();
+    let filename = url.split('/').next_back().unwrap_or("File (Unknown Name)").to_owned();
+
     let mut reader =
         match StreamDownload::new_http(url.parse()?, TempStorageProvider::new(), stream_download::Settings::default())
             .await
@@ -231,25 +235,29 @@ async fn download(url: impl ToString + Debug, p: Publisher) -> Result<NamedTempF
 
     let download_file = spawn_blocking(move || {
         let mut tmp_file = NamedTempFile::new_in(TMP_FOLDER)?;
-        let mut current: f32 = 0f32;
+        let mut current: u64 = 0;
         loop {
             let mut buf = [0u8; 1024];
             let bytes_read = reader.read(&mut buf)?;
-            current += bytes_read as f32;
+            current += bytes_read as u64;
+
+            let percent = if p.total_download_bytes == 0 {
+                0f32
+            } else {
+                (current as f32 / p.total_download_bytes as f32) * 100f32
+            };
 
             let event = match bytes_read {
-                0 if !p.has_extract_step => {
-                    DownloadEvent::Completed { name: Arc::clone(&p.name), total: p.total_download_bytes }
-                }
+                0 if !p.has_extract_step => DownloadEvent::Completed { downloaded_bytes_total: Some(current) },
                 _ => DownloadEvent::Downloading {
-                    name: Arc::clone(&p.name),
-                    current_file: Arc::clone(&p.name),
+                    current_file: filename.clone(),
                     has_extract_step: p.has_extract_step,
-                    current,
-                    total: p.total_download_bytes,
+                    percent,
+                    downloaded_bytes: Some(current),
+                    downloaded_bytes_total: Some(p.total_download_bytes),
                 },
             };
-            let _ = p.send(event);
+            let _ = p.publish(event);
 
             if bytes_read == 0 {
                 break;

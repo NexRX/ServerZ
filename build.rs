@@ -59,9 +59,7 @@ fn ensure_tailwind_deps() {
         .args(pkg_mgr_args)
         .status()
         .expect("Failed to install DaisyUI dependacies");
-    if !status.success() {
-        panic!("npm failed while installing DaisyUI");
-    }
+    assert!(status.success(), "npm failed while installing DaisyUI")
 }
 
 fn tailwind() -> String {
@@ -71,7 +69,7 @@ fn tailwind() -> String {
     let dependency_dir = dependency_dir.display();
 
     if !wrapper.is_file() {
-        fs::write(&wrapper, format!("#!/bin/sh\nexec pnpm --dir '{}' exec tailwindcss \"$@\"\n", dependency_dir))
+        fs::write(&wrapper, format!("#!/bin/sh\nexec pnpm --dir '{dependency_dir}' exec tailwindcss \"$@\"\n"))
             .expect("could not create pnpm Tailwind wrapper");
     }
 

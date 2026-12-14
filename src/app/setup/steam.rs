@@ -1,7 +1,7 @@
 use crate::app::setup::SetupStep;
 use crate::components::prelude::*;
 use crate::db::db;
-use crate::download::ReceiveLatest as _;
+use crate::download::{AnyReceiver, Downloader};
 use crate::ensure;
 use crate::guard::Guard;
 use crate::steam::Steam;
@@ -13,7 +13,7 @@ use topcoat::Error;
 use topcoat::router::content::Form;
 use topcoat::router::error::{SeeOther, see_other};
 use topcoat::router::{Route, route};
-use topcoat::runtime::{Event, connected, signal};
+use topcoat::runtime::{Event, connected, procedure, signal};
 use topcoat::view::{attributes, component, emit, live};
 use topcoat::{
     Result,
@@ -49,6 +49,15 @@ async fn create_steam(cx: &Cx, Form(input): Form<SteamDepot>) -> Result<SeeOther
     Ok(see_other(SetupStep::Steam.next().to_uri()))
 }
 
+#[procedure]
+pub async fn start_download_depot(cx: &Cx) -> Result<()> {
+    Steam::ensure_unavailable(cx).await?;
+
+    let download = Steam::depot_download(cx).await;
+    download.start(cx).await.map_err(Error::from_anyhow)?;
+    Ok(())
+}
+
 #[page]
 pub async fn setup_steam(cx: &Cx) -> Result<impl View> {
     Steam::ensure_unavailable(cx).await?;
@@ -56,6 +65,7 @@ pub async fn setup_steam(cx: &Cx) -> Result<impl View> {
         true => DownloadProgressBtn::Done,
         false => DownloadProgressBtn::Enabled,
     };
+    let depot_download = Steam::depot_download(cx).await;
 
     Ok(view! {
         <form
@@ -63,12 +73,11 @@ pub async fn setup_steam(cx: &Cx) -> Result<impl View> {
             action=(create_steam.path().to_string())
             class="flex flex-col flex-1 items-center h-full gap-4"
         >
-            download_progress(
-                downloader: Steam::depot_download(),
-                fieldset: (
-                    "Required Download: Depot",
-                    "This tool is required for downloading items from steam",
-                ),
+            downloader(
+                id: depot_download.id(),
+                procedure: start_download_depot,
+                legend: "Required Download: Depot",
+                description: "This tool is required for downloading items from steam",
                 start_button: btn_state,
                 form_marker: "depot_downloaded"
             )
@@ -84,6 +93,7 @@ pub async fn setup_steam(cx: &Cx) -> Result<impl View> {
 
 #[component]
 pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
+    Steam::ensure_unavailable(cx).await?;
     let start = signal(cx, || false);
     let button_start = start.clone();
     let started = start.get();
@@ -100,112 +110,110 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
         )
     };
 
-    Ok(view! {
-        (live! {
-            if !started {
-                return emit! {
-                    steam_username()
-                    (button)
-                };
-            }
-
-            if !Steam::is_depot_downloaded().await.map_err(Error::from_anyhow)? {
-                return emit! {
-                    steam_username()
-                    <p class="text-error" role="alert">
-                        "Complete requied Depot download first"
-                    </p>
-                    (button)
-                };
-            }
-
-            let signin = Steam::new_login();
-            let mut sub = signin.subscribe();
-            let initial = emit! {
+    Ok(live! {
+        if !started {
+            return emit! {
                 steam_username()
-                <p>"Loading..."</p>
-            }?;
+                (button)
+            };
+        }
 
-            if !connected(cx) {
-                return Ok(initial);
-            }
+        if !Steam::is_depot_downloaded().await.map_err(Error::from_anyhow)? {
+            return emit! {
+                steam_username()
+                <p class="text-error" role="alert">
+                    "Complete requied Depot download first"
+                </p>
+                (button)
+            };
+        }
 
-            signin.login_bg();
+        let signin = Steam::new_login();
+        let mut sub = AnyReceiver::from(signin.subscribe());
+        let initial = emit! {
+            steam_username()
+            <p>"Loading..."</p>
+        }?;
 
-            let mut qr_code = None::<String>;
-            let mut seconds_remaining = 20_u16;
-            let mut next_tick = tokio::time::Instant::now()
-                + std::time::Duration::from_secs(1);
+        if !connected(cx) {
+            return Ok(initial);
+        }
 
-            loop {
-                tokio::select! {
-                    event = sub.recv_latest() => {
-                        match event {
-                            Some(crate::steam::DepotSigninEvent::QR(qr)) => {
-                                seconds_remaining = 20;
-                                next_tick = tokio::time::Instant::now()
-                                    + std::time::Duration::from_secs(1);
-                                qr_code = Some(qr);
-                                let qr = qr_code.clone().expect("QR was just set");
-                                emit! {
-                                    <span
-                                        class="font-mono leading-none tracking-normal whitespace-pre text-xs"
-                                    >
-                                        (qr)
-                                    </span>
-                                    <span class="mx-auto">
-                                        "New QR in "
-                                        countdown(value: seconds_remaining)
-                                        " seconds"
-                                    </span>
-                                    steam_username()
-                                }?;
-                            }
-                            Some(crate::steam::DepotSigninEvent::Failed { message }) => {
-                                return emit! { <p class="text-error">(message)</p> };
-                            }
-                            Some(crate::steam::DepotSigninEvent::Success { steam_username }) => {
-                                return emit! {
-                                    steam_username(value: Some(steam_username.clone()))
-                                    <p class="text-success">
-                                        "Successfully signed in as "
-                                        (steam_username)
-                                    </p>
-                                };
-                            }
-                            None => break,
+        signin.login_bg();
+
+        let mut qr_code = None::<String>;
+        let mut seconds_remaining = 20_u16;
+        let mut next_tick = tokio::time::Instant::now()
+            + std::time::Duration::from_secs(1);
+
+        loop {
+            tokio::select! {
+                event = sub.recv_latest() => {
+                    match event {
+                        Some(crate::steam::DepotSigninEvent::QR(qr)) => {
+                            seconds_remaining = 20;
+                            next_tick = tokio::time::Instant::now()
+                                + std::time::Duration::from_secs(1);
+                            qr_code = Some(qr);
+                            let qr = qr_code.clone().expect("QR was just set");
+                            emit! {
+                                <span
+                                    class="font-mono leading-none tracking-normal whitespace-pre text-xs"
+                                >
+                                    (qr)
+                                </span>
+                                <span class="mx-auto">
+                                    "New QR in "
+                                    countdown(value: seconds_remaining)
+                                    " seconds"
+                                </span>
+                                steam_username()
+                            }?;
                         }
-                    }
-                    _ = tokio::time::sleep_until(next_tick),
-                        if qr_code.is_some() && seconds_remaining > 0 =>
-                    {
-                        seconds_remaining -= 1;
-                        next_tick = tokio::time::Instant::now()
-                            + std::time::Duration::from_secs(1);
-                        let qr = qr_code.clone().expect("countdown requires a QR");
-                        emit! {
-                            <span
-                                class="font-mono leading-none tracking-normal whitespace-pre text-xs"
-                            >
-                                (qr)
-                            </span>
-                            <span class="mx-auto">
-                                "New QR in "
-                                countdown(value: seconds_remaining)
-                                " seconds"
-                            </span>
-                            steam_username()
-                        }?;
+                        Some(crate::steam::DepotSigninEvent::Failed { message }) => {
+                            return emit! { <p class="text-error">(message)</p> };
+                        }
+                        Some(crate::steam::DepotSigninEvent::Success { steam_username }) => {
+                            return emit! {
+                                steam_username(value: Some(steam_username.clone()))
+                                <p class="text-success">
+                                    "Successfully signed in as "
+                                    (steam_username)
+                                </p>
+                            };
+                        }
+                        None => break,
                     }
                 }
+                _ = tokio::time::sleep_until(next_tick),
+                    if qr_code.is_some() && seconds_remaining > 0 =>
+                {
+                    seconds_remaining -= 1;
+                    next_tick = tokio::time::Instant::now()
+                        + std::time::Duration::from_secs(1);
+                    let qr = qr_code.clone().expect("countdown requires a QR");
+                    emit! {
+                        <span
+                            class="font-mono leading-none tracking-normal whitespace-pre text-xs"
+                        >
+                            (qr)
+                        </span>
+                        <span class="mx-auto">
+                            "New QR in "
+                            countdown(value: seconds_remaining)
+                            " seconds"
+                        </span>
+                        steam_username()
+                    }?;
+                }
             }
+        }
 
-            emit! {
-                steam_username()
-                <p class="Failure">"Failed to scan QR in time"</p>
-                (button)
-            }
-        })
+        emit! {
+            steam_username()
+            <p class="Failure">"Failed to scan QR in time"</p>
+            (button)
+        }
     })
 }
 

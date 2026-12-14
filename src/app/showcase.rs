@@ -74,8 +74,8 @@ pub async fn showcase(cx: &Cx) -> Result<impl View> {
                     card_header(card_title("Progress"))
                     card_content(
                         progress(
-                            value: 65,
-                            max: 100,
+                            value: 65f32,
+                            max: 100f32,
                             attrs: attributes! { class="progress-primary" }
                         )
                         radial_progress(

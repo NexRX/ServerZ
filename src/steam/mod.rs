@@ -73,15 +73,17 @@ impl Steam {
         std::fs::exists(DEPOT_BINARY_FILEPATH).map_err(Into::into)
     }
 
-    pub fn depot_download() -> HttpDownload {
-        HttpDownload::builder()
+    pub async fn depot_download(cx: &Cx) -> HttpDownload {
+        let options = HttpDownload::options()
             .url(DEPOT_DOWNLOAD_ZIP_URL)
             .name(DEPOT_BINARY_FILENAME)
             .filename_in_archive(DEPOT_BINARY_FILENAME)
             .target(DEPOT_BINARY_FILEPATH)
-            .total_download_bytes(DEPOT_DOWNLOAD_ZIP_BYTES as f32)
+            .total_download_bytes(DEPOT_DOWNLOAD_ZIP_BYTES as u64)
             .make_executable(true)
-            .build()
+            .build();
+
+        HttpDownload::build_options(cx, options).await
     }
 }
 

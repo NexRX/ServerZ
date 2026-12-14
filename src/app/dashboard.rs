@@ -1,15 +1,11 @@
-use crate::dayz::{self, ServerStateStoreFields};
+use crate::components::prelude::*;
+use crate::dayz::{self, DayZRuntimeState};
 use crate::download::Downloader;
 use crate::guard::Guard as _;
-use crate::steam::{self, Steam};
-use crate::{components::prelude::*, dayz::ServerState};
-use reactive_graph::owner::Owner;
-use reactive_graph::traits::{GetUntracked, ReadUntracked, ToStream as _};
-use reactive_stores::Store;
-use tokio::sync::watch;
-use tokio_stream::StreamExt as _;
+use crate::steam::Steam;
+use anyhow::bail;
 use topcoat::router::error::RedirectError;
-use topcoat::runtime::{Event, connected, procedure, shard, signal};
+use topcoat::runtime::{Event, connected, procedure};
 use topcoat::view::{attributes, class, emit, live};
 use topcoat::{
     Result,
@@ -17,6 +13,7 @@ use topcoat::{
     router::page,
     view::{View, component, view},
 };
+use tracing::{error, trace};
 
 pub async fn dashboard_guard(cx: &Cx) -> Result<Steam, RedirectError> {
     Steam::require(cx).await
@@ -41,7 +38,7 @@ pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
             <br />
             <br />
             "bg dl"
-            backend_progress()
+            // backend_progress()
             <button>"Start"</button>
         </main>
     })
@@ -49,56 +46,115 @@ pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
 
 #[component]
 async fn start_btn(cx: &Cx) -> Result<impl View> {
-    let state = *context::<Store<ServerState>>(cx);
+    let state = context::<DayZRuntimeState>(cx);
+    let mut lifecycle = state.lifecycle.subscribe();
     Ok(live! {
-        let field = state.installed();
-
         if !connected(cx) { // Required to end initial render and start stream
-            let installed = field.get_untracked();
-            return emit! { button(disabled: !installed, "Start...") }
+            let lifecycle = {
+                let guard = lifecycle.borrow();
+                *guard
+            };
+            return emit! { button(disabled: !lifecycle.is_stopped(), "Start") }
         }
 
-        let owner = Owner::new();
-        let mut updates = std::pin::pin!(owner.with(|| field.to_stream()));
-
-        while let Some(installed) = updates.next().await {
-            emit! { button(disabled: !installed, "Start...") }?;
+        loop {
+            lifecycle.changed().await?;
+            let lifecycle = {
+                let guard = lifecycle.borrow_and_update();
+                *guard
+            };
+            emit! { button(disabled: !lifecycle.is_stopped(), "Start") }?;
         }
-        emit! { button("Start..") }
     })
+}
+
+#[procedure]
+async fn install_server(cx: &Cx) -> Result<()> {
+    let steam = dashboard_guard(cx).await?;
+    let state = (*context::<DayZRuntimeState>(cx)).clone();
+    state.lifecycle.send(dayz::Lifecycle::Installing)?;
+
+    let dl = steam.download_app(dayz::SERVER_APPID, dayz::SERVER_PATH);
+    let mut sub = dl.subscribe();
+    tokio::spawn(async move {
+        while let Some(event) = sub.recv_latest().await {
+            match state.install_events.send(event) {
+                Ok(_) => trace!("Sent event"),
+                Err(err) => {
+                    error!("Failed to send event: {err:?}");
+                    bail!("Failed to send event: {err:?}");
+                }
+            };
+        }
+        Ok(())
+    });
+
+    match dl.start(cx).await {
+        Ok(_) => state.lifecycle.send(dayz::Lifecycle::Stopped)?,
+        Err(_) => state.lifecycle.send(dayz::Lifecycle::InstallFailed)?,
+    };
+
+    Ok(())
 }
 
 #[component]
 async fn install_btn(cx: &Cx) -> Result<impl View> {
-    let steam = dashboard_guard(cx).await?;
+    dashboard_guard(cx).await?;
 
-    let state = *context::<Store<ServerState>>(cx);
-    let installing = signal(cx, || false);
-    let installed = state.installed().get_untracked();
+    let state = context::<DayZRuntimeState>(cx);
+    let mut lifecycle = state.lifecycle.subscribe();
+    let install_events = state.install_events.subscribe();
 
-    let dayz_server_dl = steam.download_app(dayz::SERVER_APPID, dayz::SERVER_PATH);
-    let recv = dayz_server_dl.subscribe();
-
-    Ok(view! {
-        button(
-            disabled: installed,
-            attrs: attributes!(
-                @click=$(async |_e: Event| {
-                    installing.set(true);
-                })
-            ),
-            "Install"
-        )
-
-        <div class=(class!("toast", "hidden" if !installing.get()))>
-            <div class=(class!("alert", "alert-info" if installing.get()))>
-                <span>"Installing"</span>
-                download_progress(
-                    start: installing,
-                    show_progress_as_bytes: false,
-                    downloader: dayz_server_dl
+    Ok(live! {
+        if !connected(cx) {
+            let lifecycle = {
+                let guard = lifecycle.borrow_and_update();
+                *guard
+            };
+            return emit! {
+                button(
+                    disabled: !lifecycle.is_uninstalled(),
+                    attrs: attributes!(
+                        @click=$(async |_e: Event| {
+                            install_server().await;
+                        })
+                    ),
+                    "Install"
                 )
-            </div>
-        </div>
+            };
+        }
+
+        loop {
+            lifecycle.changed().await?;
+            let lifecycle = {
+                let guard = lifecycle.borrow_and_update();
+                *guard
+            };
+
+            emit! {
+                button(
+                    disabled: !lifecycle.is_uninstalled(),
+                    attrs: attributes!(
+                        @click=$(async |_e: Event| {
+                            install_server().await;
+                        })
+                    ),
+                    "Install"
+                )
+
+                <div class=(class!("toast", "hidden" if !lifecycle.is_installing()))>
+                    <div
+                        class=(class!(
+                            "alert",
+                            "alert-info" if lifecycle.is_installing(),
+                            "alert-info" if lifecycle.is_stopped(),
+                        ))
+                    >
+                        <span>"Installing"</span>
+                        download_progress(watch: install_events.clone())
+                    </div>
+                </div>
+            }?;
+        }
     })
 }

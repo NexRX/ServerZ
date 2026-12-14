@@ -4,10 +4,10 @@
       "settings": {
         "css": {
           "lint": {
-            "unknownAtRules": "ignore"
-          }
-        }
-      }
+            "unknownAtRules": "ignore",
+          },
+        },
+      },
     },
     "tailwindcss-language-server": {
       "settings": {
@@ -15,12 +15,13 @@
           "rust": "html",
           "Rust": "html",
         },
+        "emmetCompletions": false,
         "configFile": "styles.css",
         "experimental": {
           "classRegex": [
             "tw!\\(\\s*\"([^\"]*)\"",
-            ["class!\\(([^)]*)\\)", "\"([^\"]*)\""],
-            "class=\"([^\"]*)\"",
+            ["\\bclass!\\s*\\(([^)]*)\\)", "(?:^|,)\\s*\"([^\"]*)\""],
+            "\\bclass\\s*=\\s*\"([^\"]*)\"",
           ],
         },
       },

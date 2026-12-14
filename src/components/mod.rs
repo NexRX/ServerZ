@@ -4,7 +4,6 @@ pub mod accordion;
 pub mod alert;
 pub mod aura;
 pub mod avatar;
-pub mod backend_progress;
 pub mod badge;
 pub mod bg_grid;
 pub mod breadcrumbs;
@@ -85,7 +84,6 @@ pub mod prelude {
     pub use super::alert::*;
     pub use super::aura::*;
     pub use super::avatar::*;
-    pub use super::backend_progress::*;
     pub use super::badge::*;
     pub use super::bg_grid::*;
     pub use super::breadcrumbs::*;

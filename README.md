@@ -4,10 +4,11 @@ A [Topcoat](https://github.com/tokio-rs/topcoat) application.
 
 ## Development
 
-Install the Topcoat CLI:
+Install the development CLIs:
 
 ```sh
 cargo install topcoat-cli
+cargo install toasty-cli
 ```
 
 Create the database tables by generating a migration from the models and applying it:
@@ -15,7 +16,7 @@ Create the database tables by generating a migration from the models and applyin
 ```sh
 toasty migrate generate
 toasty migrate apply --url ./data/serverz.db # optional, run will self migrate
-# see more https://tokio-rs.github.io/toasty/0.12.0/guide/schema-management.html 
+# see more https://tokio-rs.github.io/toasty/0.12.0/guide/schema-management.html
 ```
 
 Run both commands again after changing a model. The database is stored in `data.db`.
@@ -30,13 +31,13 @@ Then open <http://127.0.0.1:3000>.
 
 ## Project structure
 
-| Path | Contents |
-| --- | --- |
-| `src/app.rs`, `src/app/` | The route tree: the router, layouts, pages, and routes. |
-| `src/features.rs`, `src/features/` | Everything one feature owns, such as its data and business rules. |
-| `src/components.rs`, `src/components/` | Shared UI components that belong to no single feature. |
-| `src/db.rs` | The database connection. |
-| `toasty/` | The database migrations. Commit them with your code. |
+| Path                                   | Contents                                                          |
+| -------------------------------------- | ----------------------------------------------------------------- |
+| `src/app.rs`, `src/app/`               | The route tree: the router, layouts, pages, and routes.           |
+| `src/features.rs`, `src/features/`     | Everything one feature owns, such as its data and business rules. |
+| `src/components.rs`, `src/components/` | Shared UI components that belong to no single feature.            |
+| `src/db.rs`                            | The database connection.                                          |
+| `toasty/`                              | The database migrations. Commit them with your code.              |
 
 Pages in `app` use features and components. A feature can use shared components but never imports from `app`, and shared components never import from a feature.
 
