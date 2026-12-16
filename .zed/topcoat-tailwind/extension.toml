@@ -1,0 +1,11 @@
+id = "topcoat-tailwind"
+name = "Topcoat Tailwind"
+version = "0.1.0"
+schema_version = 1
+description = "Hyphen-aware Tailwind completions in Topcoat view! markup"
+repository = "https://github.com/NexRX/ServerZ"
+
+[grammars.rstml]
+repository = "https://github.com/rayliwell/tree-sitter-rstml"
+rev = "4ab78c0bb76735dbf4e1bd1a2ec43e953949edb7"
+path = "rstml"

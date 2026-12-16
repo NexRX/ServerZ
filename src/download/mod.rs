@@ -8,7 +8,11 @@ use crate::db::db;
 use derive_more::{Deref, DerefMut, Display, IsVariant};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    sync::Arc,
+};
 use toasty::{Embed, Model};
 use tokio::{
     sync::{
@@ -128,6 +132,13 @@ impl<T> From<Receiver<T>> for AnyReceiver<T> {
     }
 }
 
+// helper for thoses returning an id which isnt copyable
+pub fn copyable_hash(name: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    hasher.finish()
+}
+
 // ------ Indentifiers ------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, IsVariant, Embed, Serialize, Deserialize, Display)]
@@ -135,7 +146,7 @@ pub enum DownloadId {
     #[display("Depot")]
     Depot,
     #[display("Depot App: {_0}")]
-    DepotApp(u32),
+    DepotApp(u64),
     #[display("Depot Workshop: {_0}")]
     DepotWorkshop(u64),
     #[display("Http: {_0}")]
@@ -143,6 +154,18 @@ pub enum DownloadId {
 }
 
 impl DownloadId {
+    pub fn app(app_id: u64, target: &str) -> Self {
+        DownloadId::DepotApp(copyable_hash(&format!("{}:{}", app_id, target)))
+    }
+
+    pub fn workshop(workshop_id: u64, target: &str) -> Self {
+        DownloadId::DepotWorkshop(copyable_hash(&format!("{}:{}", workshop_id, target)))
+    }
+
+    pub fn http(url: &str, target: &str) -> Self {
+        DownloadId::Http(copyable_hash(&format!("{}:{}", url, target)))
+    }
+
     pub fn to_pkey(self) -> DownloadPKey {
         self.into()
     }

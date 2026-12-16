@@ -1,6 +1,6 @@
 mod session;
 
-use crate::{app::api::auth::me_cloned, db::db, guard::Guard};
+use crate::{app::api::auth::me, db::db, guard::Guard};
 use anyhow::anyhow;
 use derive_more::{Deref, DerefMut};
 use jiff::Timestamp;
@@ -26,7 +26,7 @@ pub struct User {
     sessions: Vec<Session>,
 }
 
-#[derive(Debug, Copy, Clone, Embed, Default)]
+#[derive(Debug, Copy, Clone, Embed, Default, Eq, PartialEq, PartialOrd, Ord)]
 pub enum Role {
     Owner,
     Member,
@@ -38,7 +38,7 @@ impl Guard for User {
     const REDIRECT_UNAVAILABLE: &str = "/login";
 
     async fn fetch_available(cx: &Cx) -> anyhow::Result<Self> {
-        me_cloned(cx).await.map_err(|err| anyhow!("{err:?}"))?.ok_or_else(|| anyhow!("Not logged in"))
+        me(cx).await.map_err(Into::into)
     }
 }
 

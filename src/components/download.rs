@@ -5,6 +5,7 @@ use crate::components::{
 };
 use crate::db::db;
 use crate::download::{AnyReceiver, Download, DownloadEvent, DownloadId, HttpDownload};
+use crate::html;
 use crate::tw;
 use derive_more::IsVariant;
 use topcoat::Error;
@@ -15,7 +16,7 @@ use topcoat::{
     Result,
     context::Cx,
     runtime::{Event, Signal, connected},
-    view::{Attributes, Child, View, attributes, class, component, emit, live, view},
+    view::{Attributes, Child, View, attributes, class, component, live, view},
 };
 
 const PER_WRAPPER_CLASS: &str = tw!("flex flex-col");
@@ -117,8 +118,8 @@ where
 {
     Ok(live! {
         if !connected(cx) {
-            // todo, see if can be replaced with return Ok(EmitToken) or return emit!{}... if not then try emitting a daisyui skeleton
-            return emit! {
+            // todo, see if can be replaced with return Ok(EmitToken) or return html!{}... if not then try emitting a daisyui skeleton
+            return html! {
                 button(
                     ty: ButtonType::Button,
                     disabled: start_button.is_done(),
@@ -160,7 +161,7 @@ where
                 || completed
                 || start_button.is_done();
 
-            emit! {
+            html! {
                 button(
                     ty: ButtonType::Button,
                     disabled: btn_disabled,

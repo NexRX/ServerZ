@@ -20,65 +20,70 @@ pub const DEFAULT_SERVER_BATTLEYE_RELATIVE_PATH: &str = "/battleye";
 
 pub const DEFAULT_SERVER_PATH: &str = concat!(DATA_FOLDER, "/server");
 pub const DEFAULT_SERVER_PROFILE_PATH: &str = concat!(DEFAULT_SERVER_PATH, DEFAULT_SERVER_PROFILE_RELATIVE_PATH);
-pub const DEFAULT_SERVER_CONFIG_PATH: &str = concat!(DEFAULT_SERVER_PATH, DEFAULT_SERVER_CONFIG_RELATIVE_PATH);
-pub const DEFAULT_SERVER_MISSION_PATH: &str = concat!(DEFAULT_SERVER_PATH, DEFAULT_SERVER_MISSION_RELATIVE_PATH);
-pub const DEFAULT_SERVER_BATTLEYE_PATH: &str = concat!(DEFAULT_SERVER_PATH, DEFAULT_SERVER_BATTLEYE_RELATIVE_PATH);
 
 /// Modelled after [launch parameters](https://community.bistudio.com/wiki/DayZ:Server_Configuration#Launch_Parameters)
 #[derive(Debug, Model)]
 pub struct LaunchParams {
     #[key]
     #[default(LaunchParams::SINGLETON_ID)]
-    id: u8,
+    pub id: u8,
     #[auto]
-    created_at: Timestamp,
+    pub created_at: Timestamp,
     #[auto]
-    updated_at: Timestamp,
-
-    /// Path to the folder containing server profile. By default, server logs are written to the server profile's directory. Logs/dumps/etc will be created there, along with BattlEye/BEC/Rcon related files (i.e. %userProfile%\Documents\DayZServer)
+    pub updated_at: Timestamp,
+    /// Path containing all data specific to the server
     #[default(DEFAULT_SERVER_PROFILE_PATH.to_string())]
-    profile_path: String,
-    /// Selects the Server Config File (i.e. `serverDZ.cfg`)
-    #[default(DEFAULT_SERVER_CONFIG_PATH.to_string())]
-    config_filepath: String,
-    /// Defines the mission used by the server
-    #[default(DEFAULT_SERVER_MISSION_PATH.to_string())]
-    mission_path: String,
-    /// Sets a custom path to the BattlEye files
-    #[default(DEFAULT_SERVER_BATTLEYE_PATH.to_string())]
-    battleye_path: String,
+    pub data_path: String,
     /// Port to have dedicated server listen on
     #[default(DEFAULT_SERVER_PORT)]
-    port: u16,
+    pub port: u16,
     /// Sets the number of logical CPU cores to use for parallel tasks processing. It should be less or equal than the numbers of available cores.
     #[default(default_cpus())]
-    cpu_count: u8,
+    pub cpu_count: u8,
     /// Enables all log messages in the server RPT file
     #[default(DEFAULT_DO_LOGS)]
-    do_logs: bool,
+    pub do_logs: bool,
     /// Enables the admin log
     #[default(DEFAULT_ADMIN_LOGS)]
-    admin_logs: bool,
+    pub admin_logs: bool,
     /// Enables the network traffic logging
     #[default(DEFAULT_NET_LOGS)]
-    net_logs: bool,
+    pub net_logs: bool,
     /// Stops the server when frozen for more than 5 min and create a dump file
     #[default(DEFAULT_FREEZE_CHECK)]
-    freeze_check: bool,
+    pub freeze_check: bool,
     /// Ensures that only PBOs are loaded and NO unpacked data.
     #[default(DEFAULT_FILE_PATCHING)]
-    file_patching: bool,
+    pub file_patching: bool,
     /// Limits server FPS to specified value (current max is 200) to lower CPU usage of low population servers.
     #[default(DEFAULT_LIMIT_FPS)]
-    limit_fps: u8,
+    pub limit_fps: u8,
     /// Defines custom root folder for storage location.
     #[default(Option::<String>::None)]
-    storage_path: Option<String>,
+    pub storage_path: Option<String>,
 
     #[index]
-    server_id: u8,
+    pub server_id: u8,
     #[belongs_to(key = server_id, references = id)]
-    server: toasty::Deferred<Server>,
+    pub server: toasty::Deferred<Server>,
+}
+
+impl LaunchParams {
+    pub fn profile_path(&self) -> String {
+        format!("{}/{}", self.data_path, DEFAULT_SERVER_PROFILE_RELATIVE_PATH)
+    }
+
+    pub fn config_filepath(&self) -> String {
+        format!("{}/{}", self.data_path, DEFAULT_SERVER_CONFIG_RELATIVE_PATH)
+    }
+
+    pub fn mission_path(&self) -> String {
+        format!("{}/{}", self.data_path, DEFAULT_SERVER_MISSION_RELATIVE_PATH)
+    }
+
+    pub fn battleye_path(&self) -> String {
+        format!("{}/{}", self.data_path, DEFAULT_SERVER_BATTLEYE_RELATIVE_PATH)
+    }
 }
 
 impl Singleton for LaunchParams {

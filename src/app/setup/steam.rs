@@ -4,6 +4,7 @@ use crate::db::db;
 use crate::download::{AnyReceiver, Download, DownloaderId as _};
 use crate::ensure;
 use crate::guard::Guard;
+use crate::html;
 use crate::steam::Steam;
 use garde::Validate;
 use schemars::JsonSchema;
@@ -14,7 +15,7 @@ use topcoat::router::content::Form;
 use topcoat::router::error::{SeeOther, see_other};
 use topcoat::router::{Route, route};
 use topcoat::runtime::{Event, connected, procedure, signal};
-use topcoat::view::{attributes, component, emit, live};
+use topcoat::view::{attributes, component, live};
 use topcoat::{
     Result,
     context::Cx,
@@ -109,14 +110,14 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
 
     Ok(live! {
         if !started {
-            return emit! {
+            return html! {
                 steam_username()
                 (button)
             };
         }
 
         if !Steam::is_depot_downloaded().await.map_err(Error::from_anyhow)? {
-            return emit! {
+            return html! {
                 steam_username()
                 <p class="text-error" role="alert">
                     "Complete requied Depot download first"
@@ -127,7 +128,7 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
 
         let signin = Steam::new_login();
         let mut sub = AnyReceiver::from(signin.subscribe());
-        let initial = emit! {
+        let initial = html! {
             steam_username()
             <p>"Loading..."</p>
         }?;
@@ -153,7 +154,7 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
                                 + std::time::Duration::from_secs(1);
                             qr_code = Some(qr);
                             let qr = qr_code.clone().expect("QR was just set");
-                            emit! {
+                            html! {
                                 <span
                                     class="font-mono leading-none tracking-normal whitespace-pre text-xs"
                                 >
@@ -168,10 +169,10 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
                             }?;
                         }
                         Some(crate::steam::DepotSigninEvent::Failed { message }) => {
-                            return emit! { <p class="text-error">(message)</p> };
+                            return html! { <p class="text-error">(message)</p> };
                         }
                         Some(crate::steam::DepotSigninEvent::Success { steam_username }) => {
-                            return emit! {
+                            return html! {
                                 steam_username(value: Some(steam_username.clone()))
                                 <p class="text-success">
                                     "Successfully signed in as "
@@ -189,7 +190,7 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
                     next_tick = tokio::time::Instant::now()
                         + std::time::Duration::from_secs(1);
                     let qr = qr_code.clone().expect("countdown requires a QR");
-                    emit! {
+                    html! {
                         <span
                             class="font-mono leading-none tracking-normal whitespace-pre text-xs"
                         >
@@ -206,7 +207,7 @@ pub async fn depot_signin_qr(cx: &Cx) -> Result<impl View> {
             }
         }
 
-        emit! {
+        html! {
             steam_username()
             <p class="Failure">"Failed to scan QR in time"</p>
             (button)

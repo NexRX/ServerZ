@@ -1,26 +1,39 @@
 use crate::{
-    dayz::{launch_params::LaunchParams, mods::Mod},
+    dayz::{ServerLogs, launch_params::LaunchParams, mods::Mod},
     db::Singleton,
     guard::Guard,
 };
 use jiff::Timestamp;
 use toasty::{Executor, Model};
-use topcoat::context::Cx;
+use topcoat::context::{Cx, context};
 
 #[derive(Debug, Model)]
 pub struct Server {
     #[key]
     #[default(Server::SINGLETON_ID)]
-    id: u8,
+    pub id: u8,
     #[auto]
-    created_at: Timestamp,
+    pub created_at: Timestamp,
     #[auto]
-    updated_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    pub name: String,
 
     #[has_one]
-    launch_params: LaunchParams,
+    pub launch_params: LaunchParams,
     #[has_many]
-    mods: Vec<Mod>,
+    pub mods: Vec<Mod>,
+}
+
+impl Server {
+    pub fn start(cx: &Cx) {
+        todo!()
+        // Update DayZRuntimeState & ServerLogs while the server is started in a background thread
+    }
+
+    pub fn logs<'a>(&self, cx: &'a Cx) -> &'a ServerLogs {
+        context(cx)
+    }
 }
 
 impl Singleton for Server {

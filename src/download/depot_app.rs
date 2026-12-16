@@ -16,7 +16,7 @@ pub struct DepotAppDownload {
     #[builder(setter(into))]
     steam_username: String,
     #[builder(setter(into))]
-    current_dir: String,
+    dir: String,
 }
 
 // Methods
@@ -92,12 +92,12 @@ impl DepotAppDownload {
 
     #[instrument(level = "trace", skip_all, err)]
     async fn spawn_app_dl(&self, manifest_only: bool) -> Result<(Child, Lines<BufReader<ChildStdout>>)> {
-        create_dir_all(&self.current_dir).await?;
+        create_dir_all(&self.dir).await?;
         let path = canonicalize(crate::steam::DEPOT_BINARY_FILEPATH).await?;
 
         let mut command = Command::new(path);
         command
-            .current_dir(&self.current_dir)
+            .current_dir(&self.dir)
             .arg("-app")
             .arg(self.app_id.to_string())
             .arg("-username")
@@ -118,7 +118,7 @@ impl DepotAppDownload {
 
 impl DownloaderId for DepotAppDownload {
     fn id(&self) -> DownloadId {
-        DownloadId::DepotApp(self.app_id)
+        DownloadId::app(self.app_id as u64, &self.dir)
     }
 
     fn name(&self) -> String {

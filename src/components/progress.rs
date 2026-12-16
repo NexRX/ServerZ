@@ -1,10 +1,11 @@
 use crate::download::{AnyReceiver, DownloadEvent, DownloadEventSnapshot};
+use crate::html;
 use server_z_macros::TailwindClass;
 use topcoat::{
     Result,
     context::Cx,
     runtime::connected,
-    view::{Attributes, EmitToken, View, class, component, emit, live, view},
+    view::{Attributes, EmitToken, View, class, component, live, view},
 };
 
 /// Progress colors matching daisyUI's color system.
@@ -57,7 +58,7 @@ pub async fn download_progress(
 ) -> Result<impl View> {
     Ok(live! {
         if !connected(cx) {
-            return emit! { progress(color: color, attrs: attrs) }
+            return html! { progress(color: color, attrs: attrs) }
         }
 
         let mut has_extract_step = false;
@@ -76,7 +77,7 @@ pub async fn download_progress(
                 (false, _) => snapshot.percent,
             };
 
-            emit! { progress(value: percent, color: color, attrs: attrs.clone()) }?;
+            html! { progress(value: percent, color: color, attrs: attrs.clone()) }?;
 
             if snapshot.completed {
                 break

@@ -45,11 +45,7 @@ pub struct Steam {
 // Methods
 impl Steam {
     pub fn download_app(&self, app_id: u32, dir: impl ToString) -> DepotAppDownload {
-        DepotAppDownload::builder()
-            .app_id(app_id)
-            .current_dir(dir.to_string())
-            .steam_username(&self.steam_username)
-            .build()
+        DepotAppDownload::builder().app_id(app_id).dir(dir.to_string()).steam_username(&self.steam_username).build()
     }
 
     #[instrument(level = "trace", skip_all, ret, err)]

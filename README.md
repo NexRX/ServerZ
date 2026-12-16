@@ -29,6 +29,9 @@ topcoat dev
 
 Then open <http://127.0.0.1:3000>.
 
+If you use Zed, the [Topcoat Tailwind dev extension](.zed/topcoat-tailwind/README.md)
+keeps hyphenated class prefixes intact when completing inside `view!` markup.
+
 ## Project structure
 
 | Path                                   | Contents                                                          |

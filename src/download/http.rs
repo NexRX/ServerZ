@@ -3,7 +3,6 @@ use crate::TMP_FOLDER;
 use crate::download::{DownloadId, DownloaderId};
 use anyhow::{Result, bail};
 use derive_more::{Deref, DerefMut};
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::os::unix::fs::PermissionsExt;
 use std::{fmt::Debug, fs::File};
 use std::{
@@ -86,15 +85,9 @@ impl HttpDownload {
     }
 }
 
-fn id_from_name(name: &str) -> DownloadId {
-    let mut hasher = DefaultHasher::new();
-    name.hash(&mut hasher);
-    DownloadId::Http(hasher.finish())
-}
-
 impl DownloaderId for HttpDownload {
     fn id(&self) -> DownloadId {
-        id_from_name(&self.name)
+        DownloadId::http(&self.url, &self.target)
     }
 
     fn name(&self) -> String {

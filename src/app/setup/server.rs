@@ -3,9 +3,8 @@ use crate::anyhow;
 use crate::components::prelude::*;
 use crate::dayz::Server;
 use crate::dayz::{
-    DEFAULT_ADMIN_LOGS, DEFAULT_DO_LOGS, DEFAULT_LIMIT_FPS, DEFAULT_NET_LOGS, DEFAULT_SERVER_BATTLEYE_RELATIVE_PATH,
-    DEFAULT_SERVER_CONFIG_RELATIVE_PATH, DEFAULT_SERVER_MISSION_RELATIVE_PATH, DEFAULT_SERVER_PATH,
-    DEFAULT_SERVER_PORT, DEFAULT_SERVER_PROFILE_RELATIVE_PATH, default_cpus,
+    DEFAULT_ADMIN_LOGS, DEFAULT_DO_LOGS, DEFAULT_LIMIT_FPS, DEFAULT_NET_LOGS, DEFAULT_SERVER_PATH, DEFAULT_SERVER_PORT,
+    default_cpus,
 };
 use crate::db::db;
 use crate::guard::Guard;
@@ -26,6 +25,10 @@ use tracing::instrument;
 
 #[derive(Debug, JsonSchema, Validate, FormValidation, Serialize, Deserialize)]
 struct ServerCreation {
+    #[garde(length(min = 3, max = 255))]
+    #[garde(pattern(r"^[^\x00-\x1F\x7F]+$"))]
+    #[form(value = "My ServerZ DayZ Server".to_string())]
+    server_name: String,
     #[garde(length(min = 1))]
     #[form(value = DEFAULT_SERVER_PATH)]
     server_path: String,
@@ -62,11 +65,8 @@ async fn create_server(cx: &Cx, Form(input): Form<ServerCreation>) -> Result<See
     // TODO: Check we have read/write/execute permissions in this folder
 
     let server_path = input.server_path.as_str();
-    toasty::create!(Server { launch_params: {
-        profile_path: format!("{server_path}{DEFAULT_SERVER_PROFILE_RELATIVE_PATH}"),
-        config_filepath: format!("{server_path}{DEFAULT_SERVER_CONFIG_RELATIVE_PATH}"),
-        mission_path: format!("{server_path}{DEFAULT_SERVER_MISSION_RELATIVE_PATH}"),
-        battleye_path: format!("{server_path}{DEFAULT_SERVER_BATTLEYE_RELATIVE_PATH}"),
+    toasty::create!(Server { name: input.server_name, launch_params: {
+        data_path: server_path,
         port: input.port,
         cpu_count: input.cpu_cores,
         do_logs: input.do_logs,
@@ -91,6 +91,12 @@ pub async fn setup_server(cx: &Cx) -> Result<impl View> {
             class="flex flex-col flex-1 items-center h-full"
         >
             <div class="flex flex-1 flex-wrap w-full gap-4 justify-evenly">
+                input(
+                    label: Some("Server Name"),
+                    label_for: Some(ServerCreationValidation::ServerName.name()),
+                    inner_attrs: ServerCreationValidation::ServerName.attrs(cx),
+                    attrs: attributes!(class="w-full")
+                )
                 input(
                     label: Some("Server Path"),
                     label_for: Some(ServerCreationValidation::ServerPath.name()),

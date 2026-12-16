@@ -1,8 +1,9 @@
+use crate::html;
 use topcoat::{
     Result,
     context::Cx,
     runtime::connected,
-    view::{Attributes, View, class, component, emit, live, view},
+    view::{Attributes, View, class, component, live, view},
 };
 
 #[allow(dead_code)]
@@ -31,7 +32,7 @@ pub async fn countdown(
             if live {
                 (live! {
                     let mut current = value;
-                    let initial = emit! {
+                    let initial = html! {
                         <span
                             style=(countdown_style(current, digits))
                             aria-live="polite"
@@ -47,7 +48,7 @@ pub async fn countdown(
                         while current > 0 {
                             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                             current -= 1;
-                            emit! {
+                            html! {
                                 <span
                                     style=(countdown_style(current, digits))
                                     aria-live="polite"

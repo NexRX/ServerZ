@@ -1,4 +1,5 @@
 use crate::{
+    dayz::Server,
     db::Singleton,
     download::{Download, DownloadEvent, DownloaderId as _},
     steam::Steam,
@@ -9,15 +10,16 @@ use toasty::Db;
 use tokio::sync::watch;
 use tracing::instrument;
 
-#[derive(Debug, Eq, PartialEq, PartialOrd, Ord, IsVariant, Copy, Clone)]
+#[derive(Debug, Eq, PartialEq, PartialOrd, Ord, IsVariant, Copy, Clone, Default)]
 pub enum Lifecycle {
+    #[default]
     Uninstalled,
     Installing,
     InstallFailed,
-    Crashed,
+    // Crashed,
     Stopped,
-    Starting,
-    Started,
+    // Starting,
+    // Started,
 }
 
 #[derive(Debug, Clone)]
@@ -31,12 +33,16 @@ impl DayZRuntimeState {
     pub async fn new(db: &mut Db) -> anyhow::Result<Self> {
         let lifecycle = match Steam::get(db).await {
             Ok(steam) => {
-                Download::get_by_id(db, steam.download_app(super::SERVER_APPID, super::SERVER_PATH).id().to_pkey())
+                let server = Server::get(db).await?;
+                let download_id =
+                    steam.download_app(super::SERVER_APPID, &server.launch_params.data_path).id().to_pkey();
+                Download::get_by_id(db, download_id)
                     .await
                     .map(|v| match v.is_downloaded {
                         true => Lifecycle::Stopped,
                         false => Lifecycle::Uninstalled,
-                    })?
+                    })
+                    .unwrap_or_default()
             }
             Err(err) if err.is_record_not_found() => Lifecycle::Uninstalled,
             Err(err) => bail!(err),

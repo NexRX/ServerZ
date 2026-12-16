@@ -7,12 +7,12 @@ use topcoat::{
     context::{Cx, memoize},
     router::{
         content::Form,
-        error::{SeeOther, see_other},
+        error::{RedirectError, SeeOther, redirect, see_other},
         href, route,
     },
     session,
 };
-use tracing::instrument;
+use tracing::{error, instrument};
 
 use crate::{
     anyhow,
@@ -61,19 +61,30 @@ async fn verify_login(cx: &Cx, input: &Login) -> Result<Option<User>> {
 /// Returns the current user
 #[instrument(level = "debug", skip_all, ret, err)]
 #[memoize(as_ref)]
-pub async fn me(cx: &Cx) -> Result<Option<User>> {
-    let Some(hash) = session::token_hash(cx).await? else {
-        return Ok(None);
+pub async fn me_ref(cx: &Cx) -> Result<User, RedirectError> {
+    let Some(hash) = session::token_hash(cx).await.map_err(|err| {
+        error!("Failed to fetch user from session: {err:?}");
+        redirect("/login")
+    })?
+    else {
+        return Err(redirect("/login"));
     };
-    let Some(session) = Session::fetch_active(cx, &hash).await? else {
-        return Ok(None);
+    let Some(session) = Session::fetch_active(cx, &hash).await.map_err(|err| {
+        error!("Failed to fetch user from active session: {err:?}");
+        redirect("/login")
+    })?
+    else {
+        return Err(redirect("/login"));
     };
 
-    session.user().exec(&mut db(cx)).await.map(Option::Some).map_err(Into::into)
+    session.user().exec(&mut db(cx)).await.map_err(|err| {
+        error!("Failed to fetch user from db: {err:?}");
+        redirect("/login")
+    })
 }
 
 /// Returns the current user
 #[allow(unused)]
-pub async fn me_cloned(cx: &Cx) -> Result<Option<User>> {
-    Ok(me(cx).await.cloned()?)
+pub async fn me(cx: &Cx) -> Result<User, RedirectError> {
+    me_ref(cx).await.map(|v| v.clone()).map_err(|err| err.clone())
 }

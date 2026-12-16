@@ -24,7 +24,6 @@ pub trait Guard: Sized {
         })
     }
 
-    #[allow(dead_code)]
     #[instrument(level = "debug", skip_all, fields(guard = %type_name::<Self>()), err(level = "warn"))]
     async fn require(cx: &Cx) -> Result<Self, RedirectError> {
         match Self::fetch_available(cx).await {

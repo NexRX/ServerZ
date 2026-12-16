@@ -12,8 +12,10 @@ mod features;
 mod guard;
 mod steam;
 mod user;
+mod utils;
 
 use constcat::concat;
+pub(crate) use topcoat::view::emit as html;
 use tracing::{info, instrument};
 
 const STD_EVENT_BUFFER: usize = 64;

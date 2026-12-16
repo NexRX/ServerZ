@@ -5,7 +5,7 @@ pub mod setup;
 pub mod showcase;
 
 use crate::app::setup::ensure_setup;
-use crate::dayz::DayZRuntimeState;
+use crate::dayz::{DayZRuntimeState, ServerLogs};
 use crate::download::DownloadRegistry;
 use crate::features::app_menu::app_menu;
 use crate::guard::Guard;
@@ -37,6 +37,7 @@ pub async fn router(mut db: Db) -> anyhow::Result<Router> {
         .layer(CookieLayer::new())
         .with(DayZRuntimeState::new(&mut db).await?)
         .with(DownloadRegistry::default())
+        .with(ServerLogs::default())
         .with(db)
         .build())
 }

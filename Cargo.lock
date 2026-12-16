@@ -3926,7 +3926,6 @@ dependencies = [
  "password-hash",
  "reactive_graph",
  "reactive_stores",
- "reqwest",
  "schemars",
  "serde",
  "serde_json",
