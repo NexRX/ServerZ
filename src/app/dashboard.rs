@@ -79,7 +79,7 @@ async fn server_status(cx: &Cx) -> Result<impl View> {
                 dayz::Lifecycle::Crashed => (StatusColor::Error, false),
                 dayz::Lifecycle::Stopped => (StatusColor::Neutral, false),
                 dayz::Lifecycle::Starting => (StatusColor::Success, true),
-                dayz::Lifecycle::Started => (StatusColor::Success, false),
+                dayz::Lifecycle::Running => (StatusColor::Success, false),
             };
 
             let emitted = html! { tooltip(text: current.to_string(), placement: TooltipPlacement::Right, status(color: color, ping: ping, size: StatusSize::Lg)) }?;

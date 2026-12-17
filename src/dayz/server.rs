@@ -201,7 +201,7 @@ async fn handle_logs(cx: &Cx, pipe: impl AsyncRead + Unpin, logs: &ServerLogs, s
             line = Ansi::Yellow.bounded(line).into();
         } else if !has_started && line_unprefixed.starts_with("Mission read") {
             let state: &DayZRuntimeState = context(cx);
-            let _ = state.lifecycle.send(Lifecycle::Started).inspect_err(handle_send_err);
+            let _ = state.lifecycle.send(Lifecycle::Running).inspect_err(handle_send_err);
             has_started = true;
         }
 

@@ -19,7 +19,7 @@ pub enum Lifecycle {
     Crashed,
     Stopped,
     Starting,
-    Started,
+    Running,
 }
 
 #[derive(Debug, Clone)]
