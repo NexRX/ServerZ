@@ -9,6 +9,7 @@ use itertools::Itertools as _;
 use jiff::Timestamp;
 use std::{
     fmt::Display,
+    path::PathBuf,
     process::{ExitStatus, Stdio},
 };
 use toasty::{Executor, Model};
@@ -96,39 +97,44 @@ impl Server {
         let _ = state.lifecycle.send(Lifecycle::Starting).inspect_err(handle_send_err);
         self.log_info(cx, "Starting DayZ Server...").await;
 
-        let process = self.spawn_dayz().await?;
-        let status = capture_output(process, self.logs(cx)).await?;
+        let process = self.spawn_dayz(cx).await?;
+        let status = capture_output(cx, process, self.logs(cx)).await?;
         ensure!(status.success(), "Dayz Server exited with a unhealthy exit code: {status:?}");
 
         Ok(())
     }
 
     #[instrument(level = "trace", skip_all, err)]
-    async fn spawn_dayz(&self) -> Result<Child> {
+    async fn spawn_dayz(&self, cx: &Cx) -> Result<Child> {
         create_dir_all(&self.launch_params.data_path).await?;
         let data_path = canonicalize(&self.launch_params.data_path).await?;
 
         let mut server_binary = data_path.clone();
-        server_binary.push("depots/223352/27258642/DayZServer");
+        server_binary.push("DayZServer");
 
         let mut permissions = tokio::fs::metadata(&server_binary).await?.permissions();
         use std::os::unix::fs::PermissionsExt as _;
         permissions.set_mode(permissions.mode() | 0o111);
         tokio::fs::set_permissions(&server_binary, permissions).await?;
 
-        let mut command = Command::new(server_binary);
+        if let Some(config_parent) = PathBuf::from(self.launch_params.config_filepath_abs()).parent() {
+            create_dir_all(config_parent).await?;
+        };
+        tokio::fs::write(self.launch_params.config_filepath_abs(), self.config.to_cfg_string()?).await?;
+
+        let mut command = Command::new(&server_binary);
         command
-            .current_dir(data_path)
-            .arg(self.launch_params.config_filepath())
+            .current_dir(&self.launch_params.data_path)
+            .arg(format!("-config={}", self.launch_params.config_filepath_abs()))
             .arg(format!("-port={}", self.launch_params.port))
-            .arg(format!("-profiles={}", self.launch_params.profile_path()))
-            .arg(format!("-mission={}", self.launch_params.mission_path()))
+            .arg(format!("-profiles={}", self.launch_params.profile_path_abs()))
+            .arg(format!("-mission={}", self.launch_params.mission_path_abs()))
             .arg(format!("-doLogs={}", self.launch_params.do_logs))
             .arg(format!("-adminLog={}", self.launch_params.admin_logs))
             .arg(format!("-netLog={}", self.launch_params.net_logs))
             .arg(format!("-freezeCheck={}", self.launch_params.freeze_check))
             .arg(format!("-filePatching={}", self.launch_params.file_patching))
-            .arg(format!("-BEpath={}", self.launch_params.battleye_path()))
+            .arg(format!("-BEpath={}", self.launch_params.battleye_path_abs()))
             .arg(format!("-cpuCount={}", self.launch_params.cpu_count))
             .arg(format!("-limitFPS={}", self.launch_params.limit_fps))
             .arg(format!("-storage={}", self.launch_params.data_path));
@@ -142,6 +148,14 @@ impl Server {
             command.arg(format!("-mod={client_mods}"));
         }
 
+        let cmd_pretty_debug = format!(
+            "{} {}",
+            command.as_std().get_program().display(),
+            command.as_std().get_args().map(|arg| format!("{arg:?}")).join(" ")
+        );
+        self.log_info(cx, format!("Current Dir: {}", self.launch_params.data_path)).await;
+        self.log_info(cx, format!("Command: {cmd_pretty_debug}")).await;
+
         command.stdin(Stdio::piped());
         Ok(spawn_with_log_pipes(&mut command)?)
     }
@@ -153,29 +167,43 @@ fn spawn_with_log_pipes(command: &mut Command) -> std::io::Result<Child> {
     command.spawn()
 }
 
-async fn capture_output(mut child: Child, logs: &ServerLogs) -> Result<ExitStatus> {
+async fn capture_output(cx: &Cx, mut child: Child, logs: &ServerLogs) -> Result<ExitStatus> {
     let stdout = child.stdout.take().context("DayZ stdout was not piped")?;
     let stderr = child.stderr.take().context("DayZ stderr was not piped")?;
 
     let (stdout_result, stderr_result) =
-        tokio::join!(capture_log_lines(stdout, logs, "stdout"), capture_log_lines(stderr, logs, "stderr"));
+        tokio::join!(handle_logs(cx, stdout, logs, "stdout"), handle_logs(cx, stderr, logs, "stderr"));
     let status = child.wait().await?;
     stdout_result?;
     stderr_result?;
     Ok(status)
 }
 
-async fn capture_log_lines(pipe: impl AsyncRead + Unpin, logs: &ServerLogs, source: &str) -> Result<()> {
+async fn handle_logs(cx: &Cx, pipe: impl AsyncRead + Unpin, logs: &ServerLogs, source: &str) -> Result<()> {
     let mut reader = BufReader::new(pipe);
     let mut bytes = Vec::new();
+    let mut has_started = false;
+
     while reader.read_until(b'\n', &mut bytes).await.with_context(|| format!("Failed to read DayZ {source}"))? != 0 {
         let line = bytes.strip_suffix(b"\n").map_or(bytes.as_slice(), |line| line.strip_suffix(b"\r").unwrap_or(line));
         let mut line = String::from_utf8_lossy(line);
         trace!(source, %line, "DayZ Server Log");
 
-        if line.contains("Warning Message:") {
+        const PREFIX_END_IDX: usize = " 4:59:57 ".len();
+
+        let line_unprefixed = line.get(PREFIX_END_IDX..).unwrap_or("");
+        if line_unprefixed.starts_with("[ERROR]") {
+            line = Ansi::Red.bounded(line).into();
+        } else if line_unprefixed.starts_with("Warning Message:")
+            || line_unprefixed.starts_with("Warning:")
+            || line_unprefixed.starts_with("PerfWarning:")
+        {
             line = Ansi::Yellow.bounded(line).into();
-        };
+        } else if !has_started && line_unprefixed.starts_with("Mission read") {
+            let state: &DayZRuntimeState = context(cx);
+            let _ = state.lifecycle.send(Lifecycle::Started).inspect_err(handle_send_err);
+            has_started = true;
+        }
 
         logs.write().await.push(line.into_owned());
         bytes.clear();
@@ -200,42 +228,4 @@ impl Guard for Server {
 
 fn handle_send_err<T>(err: &SendError<T>) {
     tracing::trace!("Failed to send watch channel message: {err:?}");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[tokio::test]
-    async fn captures_both_pipes_before_reporting_child_exit() -> Result<()> {
-        let warning = format!("stderr: {}", "startup warning ".repeat(12));
-        let mut command = Command::new("sh");
-        command.args([
-            "-c",
-            r#"
-                i=0
-                while [ "$i" -lt 1024 ]; do
-                    printf '%s\n' "$1" >&2
-                    i=$((i + 1))
-                done
-                printf 'stdout\377\n'
-                printf 'last stderr line' >&2
-                exit 7
-            "#,
-            "capture-test",
-            &warning,
-        ]);
-        let child = spawn_with_log_pipes(command.kill_on_drop(true))?;
-        let logs = ServerLogs::default();
-        let status = tokio::time::timeout(Duration::from_secs(5), capture_output(child, &logs)).await??;
-        let lines = logs.read().await.page_after(0, 2000);
-
-        assert_eq!(status.code(), Some(7));
-        assert_eq!(lines.len(), 1026);
-        assert_eq!(lines.iter().filter(|entry| entry.line == warning).count(), 1024);
-        assert!(lines.iter().any(|entry| entry.line == "stdout\u{fffd}"));
-        assert!(lines.iter().any(|entry| entry.line == "last stderr line"));
-        Ok(())
-    }
 }

@@ -54,7 +54,7 @@ pub struct LogBuffer {
 }
 
 impl LogBuffer {
-    const DEFAULT_MAX_LINES: usize = 2000;
+    pub const DEFAULT_MAX_LINES: usize = 10000;
 
     pub fn new() -> Self {
         let mut lines = VecDeque::with_capacity(Self::DEFAULT_MAX_LINES);

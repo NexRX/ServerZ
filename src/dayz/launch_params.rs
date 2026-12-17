@@ -13,13 +13,12 @@ pub const DEFAULT_FILE_PATCHING: bool = true;
 pub const DEFAULT_LIMIT_FPS: u8 = 120;
 
 // these are relative to the server
-pub const DEFAULT_SERVER_PROFILE_RELATIVE_PATH: &str = "/profile";
-pub const DEFAULT_SERVER_CONFIG_RELATIVE_PATH: &str = "/serverDZ.cfg";
-pub const DEFAULT_SERVER_MISSION_RELATIVE_PATH: &str = "/mpmissions/dayzOffline.chernarusplus";
-pub const DEFAULT_SERVER_BATTLEYE_RELATIVE_PATH: &str = "/battleye";
+pub const SERVER_PROFILE_RELATIVE_PATH: &str = "profile";
+pub const SERVER_CONFIG_RELATIVE_PATH: &str = "serverDZ.cfg";
+pub const SERVER_MISSION_RELATIVE_PATH: &str = "mpmissions/dayzOffline.chernarusplus";
+pub const SERVER_BATTLEYE_RELATIVE_PATH: &str = "battleye";
 
 pub const DEFAULT_SERVER_PATH: &str = concat!(DATA_FOLDER, "/server");
-pub const DEFAULT_SERVER_PROFILE_PATH: &str = concat!(DEFAULT_SERVER_PATH, DEFAULT_SERVER_PROFILE_RELATIVE_PATH);
 
 /// Modelled after [launch parameters](https://community.bistudio.com/wiki/DayZ:Server_Configuration#Launch_Parameters)
 #[derive(Debug, Model)]
@@ -32,7 +31,7 @@ pub struct LaunchParams {
     #[auto]
     pub updated_at: Timestamp,
     /// Path containing all data specific to the server
-    #[default(DEFAULT_SERVER_PROFILE_PATH.to_string())]
+    #[default(DEFAULT_SERVER_PATH.to_string())]
     pub data_path: String,
     /// Port to have dedicated server listen on
     #[default(DEFAULT_SERVER_PORT)]
@@ -69,20 +68,46 @@ pub struct LaunchParams {
 }
 
 impl LaunchParams {
-    pub fn profile_path(&self) -> String {
-        format!("{}/{}", self.data_path, DEFAULT_SERVER_PROFILE_RELATIVE_PATH)
+    pub fn data_path_abs(&self) -> String {
+        let path = std::path::Path::new(&self.data_path);
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().expect("Failed to get current working directory").join(path)
+        };
+        abs.to_string_lossy().into_owned()
     }
 
-    pub fn config_filepath(&self) -> String {
-        format!("{}/{}", self.data_path, DEFAULT_SERVER_CONFIG_RELATIVE_PATH)
+    pub fn profile_path_abs(&self) -> String {
+        format!("{}/{}", self.data_path_abs(), SERVER_PROFILE_RELATIVE_PATH)
     }
 
-    pub fn mission_path(&self) -> String {
-        format!("{}/{}", self.data_path, DEFAULT_SERVER_MISSION_RELATIVE_PATH)
+    pub fn config_filepath_abs(&self) -> String {
+        format!("{}/{}", self.data_path_abs(), SERVER_CONFIG_RELATIVE_PATH)
     }
 
-    pub fn battleye_path(&self) -> String {
-        format!("{}/{}", self.data_path, DEFAULT_SERVER_BATTLEYE_RELATIVE_PATH)
+    pub fn mission_path_abs(&self) -> String {
+        format!("{}/{}", self.data_path_abs(), SERVER_MISSION_RELATIVE_PATH)
+    }
+
+    pub fn battleye_path_abs(&self) -> String {
+        format!("{}/{}", self.data_path_abs(), SERVER_BATTLEYE_RELATIVE_PATH)
+    }
+
+    pub const fn profile_path_rel(&self) -> &'static str {
+        SERVER_PROFILE_RELATIVE_PATH
+    }
+
+    pub const fn config_filepath_rel(&self) -> &'static str {
+        SERVER_CONFIG_RELATIVE_PATH
+    }
+
+    pub const fn mission_path_rel(&self) -> &'static str {
+        SERVER_MISSION_RELATIVE_PATH
+    }
+
+    pub const fn battleye_path_rel(&self) -> &'static str {
+        SERVER_BATTLEYE_RELATIVE_PATH
     }
 }
 

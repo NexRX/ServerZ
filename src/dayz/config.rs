@@ -128,15 +128,15 @@ pub struct ServerConfig {
     pub time_stamp_format: TimestampFormat,
 
     /// Logs the average server FPS (value in seconds); needs to have the `-doLogs` launch parameter active.
-    #[default(1)]
+    #[default(60)]
     pub log_average_fps: u32,
 
     /// Logs the server memory usage (value in seconds); needs to have the `-doLogs` launch parameter active.
-    #[default(1)]
+    #[default(60)]
     pub log_memory: u32,
 
     /// Logs the count of currently connected players (value in seconds); needs to have the `-doLogs` launch parameter active.
-    #[default(1)]
+    #[default(60)]
     pub log_players: u32,
 
     /// Saves the server console log to a file in the folder with the other server logs.

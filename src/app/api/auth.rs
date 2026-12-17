@@ -86,5 +86,5 @@ pub async fn me_ref(cx: &Cx) -> Result<User, RedirectError> {
 /// Returns the current user
 #[allow(unused)]
 pub async fn me(cx: &Cx) -> Result<User, RedirectError> {
-    me_ref(cx).await.map(|v| v.clone()).map_err(|err| err.clone())
+    me_ref(cx).await.cloned().map_err(|err| err.clone())
 }

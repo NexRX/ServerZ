@@ -53,8 +53,8 @@ impl DepotAppDownload {
 
             // e.g. "Got depot key for 223351 result: OK"
             if line.contains("Got depot key for") {
-                depot_keys_remaining
-                    .insert(line.split(' ').nth(4).ok_or(anyhow!("Unable to parse depot key"))?.to_string());
+                let key = line.split(' ').nth(4).ok_or(anyhow!("Unable to parse depot key"))?.to_string();
+                depot_keys_remaining.insert(key.clone());
             }
 
             // e.g. "100.00% depots/223354/27117878/mpmissions/dayzOffline.sakhal/mapgroupdirt.xml"
@@ -100,6 +100,8 @@ impl DepotAppDownload {
             .current_dir(&self.dir)
             .arg("-app")
             .arg(self.app_id.to_string())
+            .arg("-dir")
+            .arg(".")
             .arg("-username")
             .arg(&self.steam_username)
             .arg("-remember-password");

@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 server-z-macros = { path = "ServerZ-macros" }
-jiff = "1.1.0"
+jiff = "1.1"
 toasty = { version = "0.12", features = ["sqlite", "jiff", "migration"] }
 tokio = { version = "1", features = [
     "macros",

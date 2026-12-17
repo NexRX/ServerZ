@@ -1,5 +1,6 @@
 use std::fmt::Display;
 
+#[allow(dead_code)]
 #[derive(derive_more::Display)]
 pub enum Ansi {
     #[display("\x1b[0m")]

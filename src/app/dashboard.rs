@@ -1,6 +1,6 @@
 use crate::app::api::auth::me;
 use crate::components::prelude::*;
-use crate::dayz::{self, DayZRuntimeState, Lifecycle, Server, ServerLogs};
+use crate::dayz::{self, DayZRuntimeState, Lifecycle, LogBuffer, Server, ServerLogs};
 use crate::db::Singleton;
 use crate::download::{AnyReceiver, Download, DownloadEvent};
 use crate::guard::Guard as _;
@@ -258,12 +258,21 @@ async fn server_logs(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<sse::Event
 #[component]
 async fn server_console(cx: &Cx) -> Result<impl View> {
     let _logs = context::<ServerLogs>(cx);
+
+    const DATASTAR_CONSOLE_PATCHING_SCRIPT: &str = r#"@get('/api/sse/server-logs');
+    (() => {
+        let follow = true;
+        el.addEventListener('scroll', () => { follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 2 });
+        new MutationObserver(() => { while (el.children.length > <MAX_LOG_LINES>) el.firstElementChild.remove();
+        if (follow) el.scrollTop = el.scrollHeight }).observe(el, { childList: true })
+    })()"#;
+    let datastar_script =
+        DATASTAR_CONSOLE_PATCHING_SCRIPT.replacen("<MAX_LOG_LINES>", &LogBuffer::DEFAULT_MAX_LINES.to_string(), 1);
+
     Ok(view! {
         <div class="w-full bg-base-200 rounded-2xl p-2">
             <div
-                data-init="@get('/api/sse/server-logs');
-                (() => { let follow = true; el.addEventListener('scroll', () => { follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 2 });
-                new MutationObserver(() => { if (follow) el.scrollTop = el.scrollHeight }).observe(el, { childList: true }) })()"
+                data-init=(datastar_script)
                 id="server-log-lines"
                 class="w-full h-150 overflow-y-auto bg-base-100 rounded-2xl font-mono whitespace-pre-wrap px-2 flex-col"
             ></div>
