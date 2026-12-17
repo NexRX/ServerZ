@@ -7,11 +7,7 @@ use crate::{
 use anyhow::{Context as _, Result, ensure};
 use itertools::Itertools as _;
 use jiff::Timestamp;
-use std::{
-    fmt::Display,
-    path::PathBuf,
-    process::{ExitStatus, Stdio},
-};
+use std::{fmt::Display, path::PathBuf, process::Stdio};
 use toasty::{Executor, Model};
 use tokio::{
     fs::{canonicalize, create_dir_all},
