@@ -6,6 +6,7 @@ use crate::download::{AnyReceiver, Download, DownloadEvent};
 use crate::guard::Guard as _;
 use crate::steam::Steam;
 use crate::user::Role;
+use crate::utils::ansi::ansi_to_html;
 use crate::wait_any;
 use crate::{ensure, html};
 use anyhow::bail;
@@ -13,7 +14,7 @@ use futures_util::{Stream, stream};
 use std::time::Duration;
 use topcoat::Error;
 use topcoat::router::content::sse::{self, KeepAlive, Sse};
-use topcoat::router::route;
+use topcoat::router::{query_params, route};
 use topcoat::runtime::{Event, connected, procedure};
 use topcoat::view::{attributes, live};
 use topcoat::{
@@ -218,7 +219,17 @@ async fn install_btn(cx: &Cx) -> Result<impl View> {
 #[route(GET "/api/sse/server-logs")]
 async fn server_logs(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<sse::Event>> + use<>>> {
     dashboard_guard(cx).await?;
-    let after_seq_id = sse::last_event_id(cx).and_then(|id| id.parse::<usize>().ok()).unwrap_or_default();
+
+    #[topcoat::router::query_params]
+    struct QueryParams {
+        after: Option<usize>,
+    }
+
+    let after_seq_id = query_params::<QueryParams>(cx)
+        .map(|v| v.after)
+        .unwrap_or_default()
+        .or_else(|| sse::last_event_id(cx).and_then(|id| id.parse::<usize>().ok()))
+        .unwrap_or_default();
 
     debug!(after_seq_id, "Starting server log stream");
     let log_stream = stream::unfold((after_seq_id, cx.clone()), |(mut last_seq_id, cx)| async move {
@@ -239,7 +250,7 @@ async fn server_logs(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<sse::Event
                 trace!(?data, "Sending server log event");
                 last_seq_id = data.seq_id;
 
-                let line = crate::utils::ansi::ansi_to_html(&data.line);
+                let line = ansi_to_html(&data.line);
 
                 let event = sse::Event::new().id(data.seq_id.to_string()).event("datastar-patch-elements").data(format!(
                     "selector #server-log-lines\nmode append\nelements <div class=\"whitespace-pre-wrap\">{line}</div>"
@@ -257,17 +268,24 @@ async fn server_logs(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<sse::Event
 
 #[component]
 async fn server_console(cx: &Cx) -> Result<impl View> {
-    let _logs = context::<ServerLogs>(cx);
+    let logs = context::<ServerLogs>(cx);
 
-    const DATASTAR_CONSOLE_PATCHING_SCRIPT: &str = r#"@get('/api/sse/server-logs');
+    const DATASTAR_CONSOLE_PATCHING_SCRIPT: &str = r#"@get('/api/sse/server-logs?after=<AFTER_SEQ_ID>');
     (() => {
         let follow = true;
         el.addEventListener('scroll', () => { follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 2 });
         new MutationObserver(() => { while (el.children.length > <MAX_LOG_LINES>) el.firstElementChild.remove();
         if (follow) el.scrollTop = el.scrollHeight }).observe(el, { childList: true })
     })()"#;
-    let datastar_script =
-        DATASTAR_CONSOLE_PATCHING_SCRIPT.replacen("<MAX_LOG_LINES>", &LogBuffer::DEFAULT_MAX_LINES.to_string(), 1);
+
+    let lines = logs.read().await.page_latest(1000);
+    let seq_id = lines.last().map(|v| v.seq_id).unwrap_or_default();
+
+    let datastar_script = DATASTAR_CONSOLE_PATCHING_SCRIPT
+        .replacen("<AFTER_SEQ_ID>", &seq_id.to_string(), 1) //
+        .replacen("<MAX_LOG_LINES>", &LogBuffer::DEFAULT_MAX_LINES.to_string(), 1);
+
+    let lines: Vec<String> = lines.into_iter().map(|v| v.line).collect();
 
     Ok(view! {
         <div class="w-full bg-base-200 rounded-2xl p-2">
@@ -275,7 +293,11 @@ async fn server_console(cx: &Cx) -> Result<impl View> {
                 data-init=(datastar_script)
                 id="server-log-lines"
                 class="w-full h-150 overflow-y-auto bg-base-100 rounded-2xl font-mono whitespace-pre-wrap px-2 flex-col"
-            ></div>
+            >
+                for line in lines {
+                    <div class="whitespace-pre-wrap">ansi(text: line.as_str())</div>
+                }
+            </div>
         </div>
     })
 }

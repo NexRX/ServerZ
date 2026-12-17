@@ -40,6 +40,12 @@ impl LogStore {
         self.sender.subscribe()
     }
 
+    pub fn page_latest(&self, limit: usize) -> Vec<LogLine> {
+        let latest_seq_id = self.lines.latest_seq_id;
+
+        self.lines.page_before(latest_seq_id, limit).into_iter().cloned().collect()
+    }
+
     pub fn page_after(&self, after_seq_id: usize, limit: usize) -> Vec<LogLine> {
         self.lines.page_after(after_seq_id, limit).into_iter().cloned().collect()
     }

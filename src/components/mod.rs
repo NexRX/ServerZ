@@ -2,6 +2,7 @@
 
 pub mod accordion;
 pub mod alert;
+pub mod ansi;
 pub mod aura;
 pub mod avatar;
 pub mod badge;
@@ -82,6 +83,7 @@ macro_rules! tw {
 pub mod prelude {
     pub use super::accordion::*;
     pub use super::alert::*;
+    pub use super::ansi::*;
     pub use super::aura::*;
     pub use super::avatar::*;
     pub use super::badge::*;

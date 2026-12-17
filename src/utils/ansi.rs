@@ -140,7 +140,7 @@ pub fn ansi_to_html(line: &str) -> String {
 // ------ Supporting ------
 
 #[derive(Default)]
-struct AnsiStyle {
+pub(crate) struct AnsiStyle {
     foreground: Option<String>,
     background: Option<String>,
     bold: bool,
@@ -151,7 +151,7 @@ struct AnsiStyle {
 }
 
 impl AnsiStyle {
-    fn span_attributes(&self) -> Option<String> {
+    pub(crate) fn span_attributes(&self) -> Option<String> {
         let mut styles = Vec::new();
         if let Some(color) = &self.foreground {
             styles.push(format!("color:{color}"));
@@ -227,7 +227,7 @@ fn extended_ansi_color(codes: &[u16], index: &mut usize) -> Option<String> {
     }
 }
 
-fn apply_sgr(parameters: &str, style: &mut AnsiStyle) {
+pub(crate) fn apply_sgr(parameters: &str, style: &mut AnsiStyle) {
     let codes: Vec<u16> = if parameters.is_empty() {
         vec![0]
     } else {
