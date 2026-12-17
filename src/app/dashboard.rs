@@ -91,15 +91,30 @@ async fn server_status(cx: &Cx) -> Result<impl View> {
     })
 }
 
+#[instrument(level = "info", skip(cx), err)]
 #[procedure]
-async fn start_server(cx: &Cx) -> Result<()> {
+async fn toggle_server(cx: &Cx, start: bool) -> Result<()> {
     let server = dashboard_guard(cx).await?;
-    ensure!(
-        matches!(*server.state(cx).lifecycle.borrow(), Lifecycle::Stopped | Lifecycle::Crashed),
-        "Trying to start server when its not stopped/crashed"
-    );
 
-    server.start(cx);
+    let lifecycle = *server.state(cx).lifecycle.borrow();
+
+    match start {
+        true => {
+            ensure!(
+                matches!(lifecycle, Lifecycle::Stopped | Lifecycle::Crashed),
+                "Trying to start server when its not stopped/crashed"
+            );
+            server.start(cx);
+        }
+        false => {
+            ensure!(
+                !matches!(lifecycle, Lifecycle::Stopped | Lifecycle::Crashed),
+                "Trying to stop server when its not stopped/crashed"
+            );
+            let state = server.state(cx);
+            state.kill_signal.send(())?;
+        }
+    }
 
     Ok(())
 }
@@ -113,7 +128,11 @@ async fn start_btn(cx: &Cx) -> Result<impl View> {
         let is_connected = connected(cx);
         loop {
             let current = *lifecycle.borrow_and_update();
-            let emitted = html! { button(disabled: !(current.is_stopped() || current.is_crashed()), attrs: attributes! { @click=$(async |_e: Event| {start_server().await;})}, "Start") }?;
+            let toggle_stop = current.is_starting() || current.is_running();
+
+            let btn_txt = if toggle_stop { "Kill" } else { "Start" };
+
+            let emitted = html! { button(disabled: !(current.is_stopped() || current.is_crashed()) && !toggle_stop, attrs: attributes! { @click=$(async |_e: Event| {toggle_server(!toggle_stop).await;})}, (btn_txt)) }?;
             if !is_connected {
                 return Ok(emitted);
             }

@@ -26,6 +26,7 @@ pub enum Lifecycle {
 pub struct DayZRuntimeState {
     pub lifecycle: watch::Sender<Lifecycle>,
     pub install_events: watch::Sender<DownloadEvent>,
+    pub kill_signal: watch::Sender<()>,
 }
 
 impl DayZRuntimeState {
@@ -48,6 +49,10 @@ impl DayZRuntimeState {
             Err(err) => bail!(err),
         };
 
-        Ok(Self { lifecycle: watch::Sender::new(lifecycle), install_events: watch::Sender::default() })
+        Ok(Self {
+            lifecycle: watch::Sender::new(lifecycle),
+            install_events: watch::Sender::default(),
+            kill_signal: watch::Sender::default(),
+        })
     }
 }

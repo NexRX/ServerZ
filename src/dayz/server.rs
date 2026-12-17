@@ -17,6 +17,7 @@ use tokio::{
     fs::{canonicalize, create_dir_all},
     io::{AsyncBufReadExt as _, AsyncRead, BufReader},
     process::{Child, Command},
+    select,
     sync::watch::error::SendError,
 };
 use topcoat::context::{Cx, context};
@@ -97,9 +98,30 @@ impl Server {
         let _ = state.lifecycle.send(Lifecycle::Starting).inspect_err(handle_send_err);
         self.log_info(cx, "Starting DayZ Server...").await;
 
-        let process = self.spawn_dayz(cx).await?;
-        let status = capture_output(cx, process, self.logs(cx)).await?;
-        ensure!(status.success(), "Dayz Server exited with a unhealthy exit code: {status:?}");
+        let mut process = self.spawn_dayz(cx).await?;
+        let stdout = process.stdout.take().context("DayZ stdout was not piped")?;
+        let stderr = process.stderr.take().context("DayZ stderr was not piped")?;
+
+        let logs = self.logs(cx);
+        let process_output =
+            async { tokio::join!(handle_logs(cx, stdout, logs, "stdout"), handle_logs(cx, stderr, logs, "stderr")) };
+
+        let mut kill_server = state.kill_signal.subscribe();
+        let kill_server = kill_server.changed();
+
+        select! {
+            (stdout_result, stderr_result) = process_output => {
+                stdout_result?;
+                stderr_result?;
+                let status = process.wait().await?;
+                ensure!(status.success(), "Dayz Server exited with a unhealthy exit code: {status:?}");
+            }
+            kill_server_result = kill_server => {
+                process.kill().await?;
+                kill_server_result?;
+                self.log(cx, Ansi::BrightYellow.bounded("⚠️ Killed server")).await;
+            }
+        };
 
         Ok(())
     }
@@ -165,18 +187,6 @@ fn spawn_with_log_pipes(command: &mut Command) -> std::io::Result<Child> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     trace!(?command, "Spawning child from command");
     command.spawn()
-}
-
-async fn capture_output(cx: &Cx, mut child: Child, logs: &ServerLogs) -> Result<ExitStatus> {
-    let stdout = child.stdout.take().context("DayZ stdout was not piped")?;
-    let stderr = child.stderr.take().context("DayZ stderr was not piped")?;
-
-    let (stdout_result, stderr_result) =
-        tokio::join!(handle_logs(cx, stdout, logs, "stdout"), handle_logs(cx, stderr, logs, "stderr"));
-    let status = child.wait().await?;
-    stdout_result?;
-    stderr_result?;
-    Ok(status)
 }
 
 async fn handle_logs(cx: &Cx, pipe: impl AsyncRead + Unpin, logs: &ServerLogs, source: &str) -> Result<()> {
