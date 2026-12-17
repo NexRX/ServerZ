@@ -292,6 +292,7 @@ async fn server_console(cx: &Cx) -> Result<impl View> {
     const DATASTAR_CONSOLE_PATCHING_SCRIPT: &str = r#"@get('/api/sse/server-logs?after=<AFTER_SEQ_ID>');
     (() => {
         let follow = true;
+        requestAnimationFrame(() => { el.scrollTop = el.scrollHeight });
         el.addEventListener('scroll', () => { follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 2 });
         new MutationObserver(() => { while (el.children.length > <MAX_LOG_LINES>) el.firstElementChild.remove();
         if (follow) el.scrollTop = el.scrollHeight }).observe(el, { childList: true })
