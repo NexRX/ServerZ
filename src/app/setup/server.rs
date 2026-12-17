@@ -73,7 +73,7 @@ async fn create_server(cx: &Cx, Form(input): Form<ServerCreation>) -> Result<See
         admin_logs: input.admin_logs,
         net_logs: input.net_logs,
         limit_fps: input.limit_fps
-    } })
+    }, config: {} })
     .exec(&mut db(cx))
     .await?;
 

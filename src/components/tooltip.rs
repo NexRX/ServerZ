@@ -56,7 +56,7 @@ pub enum TooltipAlignment {
 #[component]
 pub async fn tooltip(
     cx: &Cx,
-    #[into] text: &str,
+    #[into] text: String,
     #[default] color: TooltipColor,
     #[default] placement: TooltipPlacement,
     #[default] alignment: TooltipAlignment,

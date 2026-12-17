@@ -5,21 +5,21 @@ use crate::{
     steam::Steam,
 };
 use anyhow::bail;
-use derive_more::IsVariant;
+use derive_more::{Display, IsVariant};
 use toasty::Db;
 use tokio::sync::watch;
 use tracing::instrument;
 
-#[derive(Debug, Eq, PartialEq, PartialOrd, Ord, IsVariant, Copy, Clone, Default)]
+#[derive(Debug, Eq, PartialEq, PartialOrd, Ord, IsVariant, Copy, Clone, Default, Display)]
 pub enum Lifecycle {
     #[default]
     Uninstalled,
     Installing,
     InstallFailed,
-    // Crashed,
+    Crashed,
     Stopped,
-    // Starting,
-    // Started,
+    Starting,
+    Started,
 }
 
 #[derive(Debug, Clone)]

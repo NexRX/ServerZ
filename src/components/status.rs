@@ -48,6 +48,7 @@ pub async fn status(
     cx: &Cx,
     #[default] color: StatusColor,
     #[default] size: StatusSize,
+    #[default] ping: bool,
     #[default] mut attrs: Attributes,
 ) -> Result<impl View> {
     Ok(view! {
@@ -55,6 +56,7 @@ pub async fn status(
             role="status"
             class=(class!(
                 "status",
+                "animate-ping" if ping,
                 color.to_class(),
                 size.to_class(),
                 attrs.remove("class"),

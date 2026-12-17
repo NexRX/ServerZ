@@ -1,6 +1,6 @@
 use crate::app::api::auth::me;
 use crate::components::prelude::*;
-use crate::dayz::{self, DayZRuntimeState, Server, ServerLogs};
+use crate::dayz::{self, DayZRuntimeState, Lifecycle, Server, ServerLogs};
 use crate::db::Singleton;
 use crate::download::{AnyReceiver, Download, DownloadEvent};
 use crate::guard::Guard as _;
@@ -10,7 +10,7 @@ use crate::wait_any;
 use crate::{ensure, html};
 use anyhow::bail;
 use futures_util::{Stream, stream};
-use tokio::sync::broadcast::error::RecvError;
+use std::time::Duration;
 use topcoat::Error;
 use topcoat::router::content::sse::{self, KeepAlive, Sse};
 use topcoat::router::route;
@@ -25,6 +25,7 @@ use topcoat::{
 use tracing::{debug, error, instrument, trace};
 
 pub async fn dashboard_guard(cx: &Cx) -> Result<Server> {
+    ensure!(me(cx).await?.role == Role::Owner, "Non-owner attempting to access server");
     Steam::require(cx).await?;
     Ok(Server::fetch(cx).await?)
 }
@@ -36,8 +37,11 @@ pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <main class="mx-auto px-4 py-4 flex flex-col gap-4">
             // Server Menubar
-            <div class="flex flex-row bg-base-200 rounded-2xl w-full gap-4 p-2">
+            <div
+                class="flex flex-row bg-base-200 rounded-2xl w-full gap-4 p-2 items-center"
+            >
                 server_name()
+                server_status()
                 divider(
                     direction: DividerDirection::Horizontal,
                     attrs: attributes! { class="ml-auto" }
@@ -55,9 +59,51 @@ pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
 async fn server_name(cx: &Cx) -> Result<impl View> {
     let server = dashboard_guard(cx).await?;
 
-    Ok(view! { <h1 class="text-center self-center font-bold">(&server.name)</h1> })
+    Ok(view! { <h1 class="text-center font-bold">(&server.name)</h1> })
 }
 
+#[component]
+async fn server_status(cx: &Cx) -> Result<impl View> {
+    let state = context::<DayZRuntimeState>(cx);
+    let mut lifecycle = state.lifecycle.subscribe();
+    Ok(live! {
+        let is_connected = connected(cx);
+        loop {
+            let current = *lifecycle.borrow_and_update();
+
+            let (color, ping) = match current {
+                dayz::Lifecycle::Uninstalled => (StatusColor::Neutral, false),
+                dayz::Lifecycle::Installing => (StatusColor::Accent, true),
+                dayz::Lifecycle::InstallFailed => (StatusColor::Error, false),
+                dayz::Lifecycle::Crashed => (StatusColor::Error, false),
+                dayz::Lifecycle::Stopped => (StatusColor::Neutral, false),
+                dayz::Lifecycle::Starting => (StatusColor::Success, true),
+                dayz::Lifecycle::Started => (StatusColor::Success, false),
+            };
+
+            let emitted = html! { tooltip(text: current.to_string(), placement: TooltipPlacement::Right, status(color: color, ping: ping, size: StatusSize::Lg)) }?;
+            if !is_connected {
+                return Ok(emitted);
+            }
+            lifecycle.changed().await?;
+        }
+    })
+}
+
+#[procedure]
+async fn start_server(cx: &Cx) -> Result<()> {
+    let server = dashboard_guard(cx).await?;
+    ensure!(
+        matches!(*server.state(cx).lifecycle.borrow(), Lifecycle::Stopped | Lifecycle::Crashed),
+        "Trying to start server when its not stopped/crashed"
+    );
+
+    server.start(cx);
+
+    Ok(())
+}
+
+#[instrument(level = "info", skip_all, err)]
 #[component]
 async fn start_btn(cx: &Cx) -> Result<impl View> {
     let state = context::<DayZRuntimeState>(cx);
@@ -66,7 +112,7 @@ async fn start_btn(cx: &Cx) -> Result<impl View> {
         let is_connected = connected(cx);
         loop {
             let current = *lifecycle.borrow_and_update();
-            let emitted = html! { button(disabled: !current.is_stopped(), "Start") }?;
+            let emitted = html! { button(disabled: !(current.is_stopped() || current.is_crashed()), attrs: attributes! { @click=$(async |_e: Event| {start_server().await;})}, "Start") }?;
             if !is_connected {
                 return Ok(emitted);
             }
@@ -79,7 +125,7 @@ async fn start_btn(cx: &Cx) -> Result<impl View> {
 async fn install_server(cx: &Cx) -> Result<()> {
     let server = dashboard_guard(cx).await?;
     let steam = Steam::require(cx).await?;
-    let state = (*context::<DayZRuntimeState>(cx)).clone();
+    let state = server.state(cx).clone();
     let dl = steam.download_app(dayz::SERVER_APPID, server.launch_params.data_path);
     let sub = Download::subscribe(cx, &dl).await.map_err(Error::from_anyhow)?;
     state.install_events.send_replace(DownloadEvent::Uninitialized);
@@ -128,6 +174,13 @@ async fn install_btn(cx: &Cx) -> Result<impl View> {
                 _ => None,
             };
 
+            let install_mode = matches!(
+                current,
+                Lifecycle::Uninstalled
+                    | Lifecycle::Installing
+                    | Lifecycle::InstallFailed,
+            );
+
             let emitted = html! {
                 button(
                     disabled: !current.is_uninstalled(),
@@ -136,7 +189,7 @@ async fn install_btn(cx: &Cx) -> Result<impl View> {
                             install_server().await;
                         })
                     ),
-                    "Install"
+                    (if install_mode { "Install" } else { "Update" })
                 )
 
                 if current.is_installing() {
@@ -161,26 +214,41 @@ async fn install_btn(cx: &Cx) -> Result<impl View> {
     })
 }
 
-#[instrument(level = "info", skip_all, err)]
+#[instrument(level = "debug", skip_all, err)]
 #[route(GET "/api/sse/server-logs")]
 async fn server_logs(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<sse::Event>> + use<>>> {
-    let me = me(cx).await?;
-    ensure!(me.role == Role::Owner, "Non-owner attempting to access server logs");
-    let logs = context::<ServerLogs>(cx).read().await.subscribe();
+    dashboard_guard(cx).await?;
+    let after_seq_id = sse::last_event_id(cx).and_then(|id| id.parse::<usize>().ok()).unwrap_or_default();
 
-    debug!("Starting server log stream");
-    let log_stream = stream::unfold(logs, |mut logs| async move {
+    debug!(after_seq_id, "Starting server log stream");
+    let log_stream = stream::unfold((after_seq_id, cx.clone()), |(mut last_seq_id, cx)| async move {
         loop {
-            match logs.recv().await {
-                Ok(data) => {
-                    trace!(?data, "Sending server log event");
-                    return Some((sse::Event::new().id(format!("{}", data.seq_id)).json_data(&data), logs));
-                }
-                Err(RecvError::Lagged(skipped)) => {
-                    tracing::warn!(skipped, "Log subscriber lagged");
-                }
-                Err(RecvError::Closed) => return None,
+            let next_log = {
+                let logs = context::<ServerLogs>(&cx);
+                logs.read().await.page_after(last_seq_id, 1).into_iter().next()
             };
+
+            if let Some(data) = next_log {
+                if data.seq_id > last_seq_id.saturating_add(1) {
+                    tracing::warn!(
+                        after_seq_id = last_seq_id,
+                        next_seq_id = data.seq_id,
+                        "Log buffer no longer contains every event"
+                    );
+                }
+                trace!(?data, "Sending server log event");
+                last_seq_id = data.seq_id;
+
+                let line = crate::utils::ansi::ansi_to_html(&data.line);
+
+                let event = sse::Event::new().id(data.seq_id.to_string()).event("datastar-patch-elements").data(format!(
+                    "selector #server-log-lines\nmode append\nelements <div class=\"whitespace-pre-wrap\">{line}</div>"
+                ));
+
+                return Some((Ok(event), (last_seq_id, cx)));
+            }
+
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     });
 
@@ -189,12 +257,15 @@ async fn server_logs(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<sse::Event
 
 #[component]
 async fn server_console(cx: &Cx) -> Result<impl View> {
-    let logs = context::<ServerLogs>(cx);
+    let _logs = context::<ServerLogs>(cx);
     Ok(view! {
-        <div class="w-full h-72 bg-base-200 rounded-2xl p-2">
+        <div class="w-full bg-base-200 rounded-2xl p-2">
             <div
-                data-on:load="@get('/api/sse/server-logs')"
-                class="w-full h-full bg-base-100 rounded-2xl"
+                data-init="@get('/api/sse/server-logs');
+                (() => { let follow = true; el.addEventListener('scroll', () => { follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 2 });
+                new MutationObserver(() => { if (follow) el.scrollTop = el.scrollHeight }).observe(el, { childList: true }) })()"
+                id="server-log-lines"
+                class="w-full h-150 overflow-y-auto bg-base-100 rounded-2xl font-mono whitespace-pre-wrap px-2 flex-col"
             ></div>
         </div>
     })

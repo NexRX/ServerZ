@@ -2,22 +2,42 @@ use crate::dayz::server::Server;
 use jiff::Timestamp;
 use toasty::Model;
 
-/// Modelled after [launch parameters](https://community.bistudio.com/wiki/DayZ:Server_Configuration#Launch_Parameters)
 #[derive(Debug, Model)]
 pub struct Mod {
-    /// Is usually a workshop id
+    /// Should be a workshop id
     #[key]
-    id: u64,
+    pub id: u64,
     #[auto]
-    created_at: Timestamp,
+    pub created_at: Timestamp,
     #[auto]
-    updated_at: Timestamp,
+    pub updated_at: Timestamp,
 
     #[default(false)]
-    server_only: bool,
+    pub server_only: bool,
 
     #[index]
-    server_id: u8,
+    pub server_id: u8,
     #[belongs_to(key = server_id, references = id)]
-    server: toasty::Deferred<Server>,
+    pub server: toasty::Deferred<Server>,
+}
+
+impl Mod {
+    pub fn display_name(&self) -> String {
+        // placeholder untill we figure out fetching names
+        self.id.to_string()
+    }
+
+    pub fn folder_name(&self) -> String {
+        let pascal_case_name = self
+            .display_name()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let mut chars = part.chars();
+                chars.next().map(|first| first.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default()
+            })
+            .collect::<String>();
+
+        format!("@{pascal_case_name}")
+    }
 }

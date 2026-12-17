@@ -1,9 +1,11 @@
+mod config;
 mod launch_params;
 pub mod logs;
 mod mods;
 mod server;
 mod state;
 
+pub use config::*;
 pub use launch_params::*;
 pub use logs::*;
 #[allow(unused)]

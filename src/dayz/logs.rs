@@ -1,4 +1,3 @@
-use crate::STD_EVENT_BUFFER;
 use derive_more::{Deref, DerefMut};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -16,20 +15,21 @@ impl Default for ServerLogs {
     }
 }
 
-#[derive(Debug, Deref)]
+#[derive(Debug)]
 pub struct LogStore {
-    #[deref]
     lines: LogBuffer,
     sender: Sender<LogLine>,
 }
 
 impl LogStore {
     pub fn new() -> Self {
-        Self { lines: LogBuffer::new(), sender: Sender::new(STD_EVENT_BUFFER) }
+        Self { lines: LogBuffer::new(), sender: Sender::new(LogBuffer::DEFAULT_MAX_LINES) }
     }
-    pub fn push(&mut self, line: String) -> anyhow::Result<()> {
-        self.sender.send(LogLine { seq_id: self.lines.push(line.clone()), line })?;
-        Ok(())
+
+    /// Pushes new logs to the store and subscribers
+    pub fn push(&mut self, line: String) {
+        // The line is stored even when there are no live broadcast subscribers.
+        let _ = self.sender.send(LogLine { seq_id: self.lines.push(line.clone()), line });
     }
 
     pub fn sender(&self) -> &Sender<LogLine> {
@@ -38,6 +38,10 @@ impl LogStore {
 
     pub fn subscribe(&self) -> Receiver<LogLine> {
         self.sender.subscribe()
+    }
+
+    pub fn page_after(&self, after_seq_id: usize, limit: usize) -> Vec<LogLine> {
+        self.lines.page_after(after_seq_id, limit).into_iter().cloned().collect()
     }
 }
 
@@ -86,14 +90,7 @@ impl LogBuffer {
     }
 
     pub fn page_after(&self, after_seq_id: usize, limit: usize) -> Vec<&LogLine> {
-        let Some(oldest_seq_id) = self.lines.front().map(|line| line.seq_id) else {
-            return Vec::new();
-        };
-
-        let start = after_seq_id.saturating_sub(oldest_seq_id).saturating_add(1).min(self.lines.len());
-        let end = start.saturating_add(limit).min(self.lines.len());
-
-        self.lines.range(start..end).collect()
+        self.lines.iter().filter(|line| line.seq_id > after_seq_id).take(limit).collect()
     }
 
     fn reset(&mut self, line: String) {
