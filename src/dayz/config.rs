@@ -6,7 +6,7 @@ use smart_default::SmartDefault;
 use toasty::{Embed, Model};
 
 /// DayZ dedicated server configuration.
-#[derive(Debug, Model, SmartDefault, Serialize)]
+#[derive(Debug, Clone, Model, SmartDefault, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ServerConfig {
     /// [General] Server name. (Serialized as hostname)

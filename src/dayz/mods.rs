@@ -2,7 +2,7 @@ use crate::dayz::server::Server;
 use jiff::Timestamp;
 use toasty::Model;
 
-#[derive(Debug, Model)]
+#[derive(Debug, Clone, Model)]
 pub struct Mod {
     /// Should be a workshop id
     #[key]

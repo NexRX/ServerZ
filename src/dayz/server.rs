@@ -19,7 +19,7 @@ use tokio::{
 use topcoat::context::{Cx, context};
 use tracing::{instrument, trace};
 
-#[derive(Debug, Model)]
+#[derive(Debug, Clone, Model)]
 pub struct Server {
     #[key]
     #[default(Server::SINGLETON_ID)]

@@ -15,9 +15,30 @@ use topcoat::{
     context::Cx,
     datastar::{ElementPatchMode, PatchElements},
     router::{content::Form, href, page, route},
-    view::{View, attributes, view},
+    view::{View, attributes, component, view},
 };
 use tracing::instrument;
+
+pub const PAGE_DISPLAY_NAME: &str = "DayZ Config";
+
+const GENERAL_SUCCESS_ELEMENT_ID: &str = "general-success-patch";
+
+#[page]
+pub async fn settings_config_page(cx: &Cx) -> Result<impl View> {
+    server::server_guard(cx).await?;
+
+    Ok(view! {
+        <form
+            data-on:submit__prevent=((
+                "@patch('",
+                href!(patch_general),
+                "', {contentType: 'form'})",
+            ))
+        >
+            general()
+        </form>
+    })
+}
 
 #[derive(Debug, JsonSchema, Validate, FormValidation, Serialize, Deserialize, Hash, FromSuper)]
 #[fromsuper(from_type = "crate::dayz::ServerConfig")]
@@ -55,9 +76,6 @@ struct GeneralSettings {
     pub motd_interval: u32,
 }
 
-pub const PAGE_DISPLAY_NAME: &str = "DayZ Config";
-const SUCCESS_ELEMENT_ID: &str = "general-settings-patch";
-
 #[instrument(level = "info", skip(cx), ret, err)]
 #[route(PATCH "/api/server/settings/config/general")]
 async fn patch_general(cx: &Cx, Form(input): Form<GeneralSettings>) -> Result<PatchElements> {
@@ -77,111 +95,99 @@ async fn patch_general(cx: &Cx, Form(input): Form<GeneralSettings>) -> Result<Pa
     .await?;
 
     Ok(PatchElements::new(SUCCESS_CHECK_ELEMENT)
-        .selector(concat!("#", SUCCESS_ELEMENT_ID))
+        .selector(concat!("#", GENERAL_SUCCESS_ELEMENT_ID))
         .mode(ElementPatchMode::Inner))
 }
 
-#[page]
-pub async fn settings_config_page(cx: &Cx) -> Result<impl View> {
+#[component]
+async fn general(cx: &Cx) -> Result<impl View> {
     let server = server::server_guard(cx).await?;
 
     Ok(view! {
-        <form
-            data-on:submit__prevent=((
-                "@patch('",
-                href!(patch_general),
-                "', {contentType: 'form'})",
-            ))
-        >
-            fieldset(
-                legend: "General",
-                bordered: true,
-                input(
-                    legend: "Server Name",
-                    label: GeneralSettingsValidation::Name.description(),
-                    label_for: GeneralSettingsValidation::Name.name(),
-                    inner_attrs: GeneralSettingsValidation::Name.attrs(cx),
-                    control_width: InputControlWidth::Xl,
-                    horizontal: true,
-                    value: server.config.name
-                )
-                input(
-                    legend: "Description",
-                    label: GeneralSettingsValidation::Description.description(),
-                    label_for: GeneralSettingsValidation::Description.name(),
-                    inner_attrs: GeneralSettingsValidation::Description.attrs(cx),
-                    ty: InputType::TextArea,
-                    control_width: InputControlWidth::Xl,
-                    horizontal: true,
-                    value: server.config.description
-                )
-                input(
-                    legend: "Max Players",
-                    label: GeneralSettingsValidation::MaxPlayers.description(),
-                    label_for: GeneralSettingsValidation::MaxPlayers.name(),
-                    inner_attrs: GeneralSettingsValidation::MaxPlayers.attrs(cx),
-                    control_width: InputControlWidth::Xs,
-                    horizontal: true,
-                    value: server.config.max_players.to_string()
-                )
-                input(
-                    legend: "Login Queue",
-                    label: GeneralSettingsValidation::LoginQueueMaxPlayers.description(),
-                    label_for: GeneralSettingsValidation::LoginQueueMaxPlayers.name(),
-                    inner_attrs: GeneralSettingsValidation::LoginQueueMaxPlayers.attrs(
-                        cx,
-                    ),
-                    control_width: InputControlWidth::Xs,
-                    horizontal: true,
-                    value: server.config.login_queue_max_players.to_string()
-                )
-                input(
-                    legend: "Login Queue (Concurrent Players)",
-                    label: GeneralSettingsValidation::LoginQueueConcurrentPlayers.description(
-
-                    ),
-                    label_for: GeneralSettingsValidation::LoginQueueConcurrentPlayers.name(
-
-                    ),
-                    inner_attrs: GeneralSettingsValidation::LoginQueueConcurrentPlayers.attrs(
-                        cx,
-                    ),
-                    control_width: InputControlWidth::Xs,
-                    horizontal: true,
-                    value: server.config.login_queue_concurrent_players.to_string()
-                )
-                input_list(
-                    legend: "MOTD (Message of the Day)",
-                    hint: GeneralSettingsValidation::Motd.description(),
-                    name: GeneralSettingsValidation::Motd.name(),
-                    ty: InputType::TextArea,
-                    max_items: 7usize,
-                    inner_attrs: attributes! { maxlength="1000" rows="2" },
-                    value: server.config.motd
-                )
-                input(
-                    legend: "MOTD Interval",
-                    label: GeneralSettingsValidation::MotdInterval.description(),
-                    label_for: GeneralSettingsValidation::MotdInterval.name(),
-                    inner_attrs: GeneralSettingsValidation::MotdInterval.attrs(cx),
-                    control_width: InputControlWidth::Xs,
-                    horizontal: true,
-                    value: server.config.motd_interval.to_string()
-                )
-
-                button(
-                    ty: ButtonType::Submit,
-                    attrs: attributes! {
-                        data-on:click=(format!(
-                            "document.getElementById('{SUCCESS_ELEMENT_ID}')?.replaceChildren()",
-                        ))
-                    },
-                    class: "mx-auto w-72",
-                    "Save"
-                    <div class="iconify solar--diskette-bold-duotone"></div>
-                    <div id=(SUCCESS_ELEMENT_ID)></div>
-                )
+        fieldset(
+            legend: "General",
+            bordered: true,
+            input(
+                legend: "Server Name",
+                label: GeneralSettingsValidation::Name.description(),
+                label_for: GeneralSettingsValidation::Name.name(),
+                inner_attrs: GeneralSettingsValidation::Name.attrs(cx),
+                control_width: InputControlWidth::Xl,
+                horizontal: true,
+                value: server.config.name.clone()
             )
-        </form>
+            input(
+                legend: "Description",
+                label: GeneralSettingsValidation::Description.description(),
+                label_for: GeneralSettingsValidation::Description.name(),
+                inner_attrs: GeneralSettingsValidation::Description.attrs(cx),
+                ty: InputType::TextArea,
+                control_width: InputControlWidth::Xl,
+                horizontal: true,
+                value: server.config.description.clone()
+            )
+            input(
+                legend: "Max Players",
+                label: GeneralSettingsValidation::MaxPlayers.description(),
+                label_for: GeneralSettingsValidation::MaxPlayers.name(),
+                inner_attrs: GeneralSettingsValidation::MaxPlayers.attrs(cx),
+                control_width: InputControlWidth::Xs,
+                horizontal: true,
+                value: server.config.max_players.to_string()
+            )
+            input(
+                legend: "Login Queue",
+                label: GeneralSettingsValidation::LoginQueueMaxPlayers.description(),
+                label_for: GeneralSettingsValidation::LoginQueueMaxPlayers.name(),
+                inner_attrs: GeneralSettingsValidation::LoginQueueMaxPlayers.attrs(cx),
+                control_width: InputControlWidth::Xs,
+                horizontal: true,
+                value: server.config.login_queue_max_players.to_string()
+            )
+            input(
+                legend: "Login Queue (Concurrent Players)",
+                label: GeneralSettingsValidation::LoginQueueConcurrentPlayers.description(
+
+                ),
+                label_for: GeneralSettingsValidation::LoginQueueConcurrentPlayers.name(),
+                inner_attrs: GeneralSettingsValidation::LoginQueueConcurrentPlayers.attrs(
+                    cx,
+                ),
+                control_width: InputControlWidth::Xs,
+                horizontal: true,
+                value: server.config.login_queue_concurrent_players.to_string()
+            )
+            input_list(
+                legend: "MOTD (Message of the Day)",
+                hint: GeneralSettingsValidation::Motd.description(),
+                name: GeneralSettingsValidation::Motd.name(),
+                ty: InputType::TextArea,
+                max_items: 7usize,
+                inner_attrs: attributes! { maxlength="1000" rows="2" },
+                value: server.config.motd.clone()
+            )
+            input(
+                legend: "MOTD Interval",
+                label: GeneralSettingsValidation::MotdInterval.description(),
+                label_for: GeneralSettingsValidation::MotdInterval.name(),
+                inner_attrs: GeneralSettingsValidation::MotdInterval.attrs(cx),
+                control_width: InputControlWidth::Xs,
+                horizontal: true,
+                value: server.config.motd_interval.to_string()
+            )
+
+            button(
+                ty: ButtonType::Submit,
+                attrs: attributes! {
+                    data-on:click=(format!(
+                        "document.getElementById('{GENERAL_SUCCESS_ELEMENT_ID}')?.replaceChildren()",
+                    ))
+                },
+                class: "mx-auto w-72",
+                "Save"
+                <div class="iconify solar--diskette-bold-duotone"></div>
+                <div id=(GENERAL_SUCCESS_ELEMENT_ID)></div>
+            )
+        )
     })
 }

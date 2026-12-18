@@ -96,7 +96,7 @@ async fn toggle_server(cx: &Cx, start: bool) -> Result<()> {
                 matches!(lifecycle, Lifecycle::Stopped | Lifecycle::Crashed),
                 "Trying to start server when its not stopped/crashed"
             );
-            server.start(cx);
+            server.clone().start(cx);
         }
         false => {
             ensure!(
@@ -138,7 +138,7 @@ async fn install_server(cx: &Cx) -> Result<()> {
     let server = super::server_guard(cx).await?;
     let steam = Steam::require(cx).await?;
     let state = server.state(cx).clone();
-    let dl = steam.download_app(dayz::SERVER_APPID, server.launch_params.data_path);
+    let dl = steam.download_app(dayz::SERVER_APPID, &server.launch_params.data_path);
     let sub = Download::subscribe(cx, &dl).await.map_err(Error::from_anyhow)?;
     state.install_events.send_replace(DownloadEvent::Uninitialized);
     state.lifecycle.send(dayz::Lifecycle::Installing)?;

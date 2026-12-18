@@ -21,7 +21,7 @@ pub const SERVER_BATTLEYE_RELATIVE_PATH: &str = "battleye";
 pub const DEFAULT_SERVER_PATH: &str = concat!(DATA_FOLDER, "/server");
 
 /// Modelled after [launch parameters](https://community.bistudio.com/wiki/DayZ:Server_Configuration#Launch_Parameters)
-#[derive(Debug, Model)]
+#[derive(Debug, Clone, Model)]
 pub struct LaunchParams {
     #[key]
     #[default(LaunchParams::SINGLETON_ID)]
