@@ -286,10 +286,7 @@ pub async fn showcase(cx: &Cx) -> Result<impl View> {
                         button("Two")
                     )
                     menu(<li><a href=(href!(super::home))>"Menu item"</a></li>)
-                    link(
-                        attrs: attributes! { href=(href!(super::home)) },
-                        "Reusable link"
-                    )
+                    link(href: href!(super::home), "Reusable link")
                     status(attrs: attributes! { class="status-success" })
                     skeleton(attrs: attributes! { class="h-4 w-32" })
                 )

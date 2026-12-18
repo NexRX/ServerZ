@@ -59,7 +59,7 @@ pub async fn app_menu(
                         link(
                             name: "Settings",
                             icon: tw!("solar--settings-bold-duotone"),
-                            href: href!(crate::app::server::settings_page)
+                            href: href!(crate::app::home)
                         )
                         divider(
                             color: DividerColor::Accent,

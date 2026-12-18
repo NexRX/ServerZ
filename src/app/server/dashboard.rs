@@ -234,7 +234,7 @@ async fn settings_btn(cx: &Cx) -> Result<impl View> {
             placement: TooltipPlacement::Left,
             <a
                 class="iconify text-2xl align-text-bottom solar--settings-bold-duotone hover:text-primary hover:cursor-pointer"
-                href=(href!(super::settings_page))
+                href=(href!(super::settings_config_page))
             ></a>
         )
     })

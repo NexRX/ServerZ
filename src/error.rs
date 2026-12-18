@@ -67,3 +67,10 @@ macro_rules! ensure {
         }
     }};
 }
+
+#[macro_export]
+macro_rules! bail {
+    ($($arg:tt)*) => {
+        return Err($crate::anyhow!($($arg)*))
+    };
+}

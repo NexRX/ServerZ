@@ -76,7 +76,7 @@ pub mod validator;
 
 #[macro_export]
 macro_rules! tw {
-    ($class:literal) => {
+    ($class:literal $(,)?) => {
         $class
     };
 }
