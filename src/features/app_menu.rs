@@ -2,9 +2,9 @@ use crate::components::prelude::*;
 use topcoat::{
     Result,
     context::Cx,
-    router::request::original_uri,
+    router::{Href, HrefParams, HrefQueries, HrefTarget, href},
     runtime::Event,
-    view::{Attributes, Child, View, attributes, class, component, view},
+    view::{AttributeValueViewParts, Attributes, Child, View, attributes, class, component, view},
 };
 
 #[component]
@@ -54,12 +54,12 @@ pub async fn app_menu(
                         link(
                             name: "Homepage",
                             icon: tw!("solar--home-2-bold-duotone"),
-                            href: "/"
+                            href: href!(crate::app::server::dashboard_page)
                         )
                         link(
                             name: "Settings",
                             icon: tw!("solar--settings-bold-duotone"),
-                            href: "/settings"
+                            href: href!(crate::app::server::settings_page)
                         )
                         divider(
                             color: DividerColor::Accent,
@@ -80,7 +80,7 @@ async fn serverz_branding(cx: &Cx) -> Result<impl View> {
             <a
                 class="is-drawer-close:tooltip is-drawer-close:tooltip-right"
                 data-tip=("ServerZ")
-                href="/"
+                href=(href!(crate::app::server::dashboard_page))
             >
                 <span class="is-drawer-close:hidden font-black">"Server"</span>
                 <span class="bg-primary rounded-sm text-center font-black w-7 h-7">
@@ -92,9 +92,15 @@ async fn serverz_branding(cx: &Cx) -> Result<impl View> {
 }
 
 #[component]
-async fn link(cx: &Cx, name: &str, icon: &str, href: &str) -> Result<impl View> {
-    let path = original_uri(cx).path();
-    let is_visiting = path.starts_with(href);
+async fn link<T, P, Q, F>(cx: &Cx, name: &str, icon: &str, href: Href<T, P, Q, F>) -> Result<impl View>
+where
+    T: HrefTarget + Send,
+    P: HrefParams + Send,
+    Q: HrefQueries + Send,
+    F: std::fmt::Display + Send,
+    Href<T, P, Q, F>: AttributeValueViewParts + Send,
+{
+    let is_visiting = href.is_current(cx);
 
     Ok(view!(
         <li>

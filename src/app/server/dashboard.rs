@@ -1,11 +1,8 @@
-use crate::app::api::auth::me;
 use crate::components::prelude::*;
-use crate::dayz::{self, DayZRuntimeState, Lifecycle, LogBuffer, Server, ServerLogs};
-use crate::db::Singleton;
+use crate::dayz::{self, DayZRuntimeState, Lifecycle, LogBuffer, ServerLogs};
 use crate::download::{AnyReceiver, Download, DownloadEvent};
 use crate::guard::Guard as _;
 use crate::steam::Steam;
-use crate::user::Role;
 use crate::utils::ansi::ansi_to_html;
 use crate::wait_any;
 use crate::{ensure, html};
@@ -14,7 +11,7 @@ use futures_util::{Stream, stream};
 use std::time::Duration;
 use topcoat::Error;
 use topcoat::router::content::sse::{self, KeepAlive, Sse};
-use topcoat::router::{query_params, route};
+use topcoat::router::{href, query_params, route};
 use topcoat::runtime::{Event, connected, procedure};
 use topcoat::view::{attributes, live};
 use topcoat::{
@@ -25,15 +22,9 @@ use topcoat::{
 };
 use tracing::{debug, error, instrument, trace};
 
-pub async fn dashboard_guard(cx: &Cx) -> Result<Server> {
-    ensure!(me(cx).await?.role == Role::Owner, "Non-owner attempting to access server");
-    Steam::require(cx).await?;
-    Ok(Server::fetch(cx).await?)
-}
-
 #[page]
 pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
-    dashboard_guard(cx).await?;
+    super::server_guard(cx).await?;
 
     Ok(view! {
         <main class="mx-auto px-4 py-4 flex flex-col gap-4">
@@ -45,8 +36,9 @@ pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
                 server_status()
                 divider(
                     direction: DividerDirection::Horizontal,
-                    attrs: attributes! { class="ml-auto" }
+                    attrs: attributes! { class="ml-auto mr-0" }
                 )
+                settings_btn()
                 start_btn()
                 install_btn()
             </div>
@@ -58,7 +50,7 @@ pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
 
 #[component]
 async fn server_name(cx: &Cx) -> Result<impl View> {
-    let server = dashboard_guard(cx).await?;
+    let server = super::server_guard(cx).await?;
 
     Ok(view! { <h1 class="text-center font-bold">(&server.name)</h1> })
 }
@@ -94,7 +86,7 @@ async fn server_status(cx: &Cx) -> Result<impl View> {
 #[instrument(level = "info", skip(cx), err)]
 #[procedure]
 async fn toggle_server(cx: &Cx, start: bool) -> Result<()> {
-    let server = dashboard_guard(cx).await?;
+    let server = super::server_guard(cx).await?;
 
     let lifecycle = *server.state(cx).lifecycle.borrow();
 
@@ -143,7 +135,7 @@ async fn start_btn(cx: &Cx) -> Result<impl View> {
 
 #[procedure]
 async fn install_server(cx: &Cx) -> Result<()> {
-    let server = dashboard_guard(cx).await?;
+    let server = super::server_guard(cx).await?;
     let steam = Steam::require(cx).await?;
     let state = server.state(cx).clone();
     let dl = steam.download_app(dayz::SERVER_APPID, server.launch_params.data_path);
@@ -175,7 +167,7 @@ async fn install_server(cx: &Cx) -> Result<()> {
 
 #[component]
 async fn install_btn(cx: &Cx) -> Result<impl View> {
-    dashboard_guard(cx).await?;
+    super::server_guard(cx).await?;
 
     let state = context::<DayZRuntimeState>(cx);
     let mut lifecycle = state.lifecycle.subscribe();
@@ -234,10 +226,24 @@ async fn install_btn(cx: &Cx) -> Result<impl View> {
     })
 }
 
+#[component]
+async fn settings_btn(cx: &Cx) -> Result<impl View> {
+    Ok(view! {
+        tooltip(
+            text: "Settings",
+            placement: TooltipPlacement::Left,
+            <a
+                class="iconify text-2xl align-text-bottom solar--settings-bold-duotone hover:text-primary hover:cursor-pointer"
+                href=(href!(super::settings_page))
+            ></a>
+        )
+    })
+}
+
 #[instrument(level = "debug", skip_all, err)]
 #[route(GET "/api/sse/server-logs")]
 async fn server_logs(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<sse::Event>> + use<>>> {
-    dashboard_guard(cx).await?;
+    super::server_guard(cx).await?;
 
     #[topcoat::router::query_params]
     struct QueryParams {

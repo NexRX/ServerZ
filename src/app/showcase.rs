@@ -2,7 +2,7 @@ use crate::components::prelude::*;
 use topcoat::{
     Result,
     context::Cx,
-    router::page,
+    router::{href, page},
     view::{View, attributes, view},
 };
 
@@ -96,7 +96,7 @@ pub async fn showcase(cx: &Cx) -> Result<impl View> {
                             button(attrs: attributes! { class="join-item" }, "Next")
                         </div>
                         breadcrumbs(
-                            breadcrumb_item(href: "/", "Home")
+                            breadcrumb_item(href: href!(super::home), "Home")
                             <li>"Showcase"</li>
                         )
                     )
@@ -123,8 +123,8 @@ pub async fn showcase(cx: &Cx) -> Result<impl View> {
                         dropdown(
                             <summary class="btn">"Open menu"</summary>
                             dropdown_content(
-                                <li><a href="/">"Home"</a></li>
-                                <li><a href="/todos">"Todos"</a></li>
+                                <li><a href=(href!(super::home))>"Home"</a></li>
+                                <li><a href=(href!(super::home))>"Todos"</a></li>
                             )
                         )
                         accordion_group(
@@ -204,7 +204,7 @@ pub async fn showcase(cx: &Cx) -> Result<impl View> {
                             )
                             drawer_side(
                                 <nav class="menu min-h-full w-64 bg-base-200 p-4">
-                                    <a href="/">"Home"</a>
+                                    <a href=(href!(super::home))>"Home"</a>
                                 </nav>
                             )
                         )
@@ -276,8 +276,11 @@ pub async fn showcase(cx: &Cx) -> Result<impl View> {
                         button("One")
                         button("Two")
                     )
-                    menu(<li><a href="/">"Menu item"</a></li>)
-                    link(attrs: attributes! { href="/" }, "Reusable link")
+                    menu(<li><a href=(href!(super::home))>"Menu item"</a></li>)
+                    link(
+                        attrs: attributes! { href=(href!(super::home)) },
+                        "Reusable link"
+                    )
                     status(attrs: attributes! { class="status-success" })
                     skeleton(attrs: attributes! { class="h-4 w-32" })
                 )

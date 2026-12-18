@@ -1,7 +1,8 @@
 use topcoat::{
     Result,
     context::Cx,
-    view::{Attributes, Child, View, class, component, view},
+    router::Href,
+    view::{AttributeValueViewParts, Attributes, Child, View, class, component, view},
 };
 
 #[component]
@@ -18,12 +19,15 @@ pub async fn breadcrumbs(cx: &Cx, #[default] mut attrs: Attributes, #[default] c
 }
 
 #[component]
-pub async fn breadcrumb_item(
+pub async fn breadcrumb_item<T, P, Q, F>(
     cx: &Cx,
-    #[into] href: &str,
+    href: Href<T, P, Q, F>,
     #[default] mut attrs: Attributes,
     #[default] child: Child<'_>,
-) -> Result<impl View> {
+) -> Result<impl View>
+where
+    Href<T, P, Q, F>: AttributeValueViewParts + Send,
+{
     Ok(view! {
         <li class=(class!(attrs.remove("class"))) (attrs)>
             <a href=(href)>(child)</a>

@@ -1,6 +1,6 @@
 pub mod api;
-pub mod dashboard;
 pub mod login;
+pub mod server;
 pub mod setup;
 pub mod showcase;
 
@@ -94,7 +94,7 @@ async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 
 #[page]
 pub async fn home(cx: &Cx) -> Result<impl View> {
-    Err(redirect_permanent(href!(dashboard::dashboard_page).resolve(cx)))?;
+    Err(redirect_permanent(href!(server::dashboard_page).resolve(cx)))?;
     Ok(view! {})
 }
 
