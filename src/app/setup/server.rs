@@ -65,7 +65,7 @@ async fn create_server(cx: &Cx, Form(input): Form<ServerCreation>) -> Result<See
     // TODO: Check we have read/write/execute permissions in this folder
 
     let server_path = input.server_path.as_str();
-    toasty::create!(Server { name: input.server_name, launch_params: {
+    toasty::create!(Server { launch_params: {
         data_path: server_path,
         port: input.port,
         cpu_count: input.cpu_cores,
@@ -73,7 +73,7 @@ async fn create_server(cx: &Cx, Form(input): Form<ServerCreation>) -> Result<See
         admin_logs: input.admin_logs,
         net_logs: input.net_logs,
         limit_fps: input.limit_fps
-    }, config: {} })
+    }, config: { name: input.server_name } })
     .exec(&mut db(cx))
     .await?;
 

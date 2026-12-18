@@ -52,7 +52,7 @@ pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
 async fn server_name(cx: &Cx) -> Result<impl View> {
     let server = super::server_guard(cx).await?;
 
-    Ok(view! { <h1 class="text-center font-bold">(&server.name)</h1> })
+    Ok(view! { <h1 class="text-center font-bold">(&server.config.name)</h1> })
 }
 
 #[component]

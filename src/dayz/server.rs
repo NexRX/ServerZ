@@ -29,8 +29,6 @@ pub struct Server {
     #[auto]
     pub updated_at: Timestamp,
 
-    pub name: String,
-
     #[has_one]
     pub launch_params: LaunchParams,
     #[has_one]
