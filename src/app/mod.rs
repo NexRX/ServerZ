@@ -72,6 +72,7 @@ async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                 <link rel="stylesheet" href=(tailwind::stylesheet!())>
                 <script type="module" src="https://unpkg.com/cally"></script>
                 <script type="module" src=(asset!("../assets/datastar.js"))></script>
+                <script type="module" src=(asset!("../assets/input-list.js"))></script>
                 topcoat::font::link(font: GEIST)
                 topcoat::runtime::script()
                 topcoat::dev::script()

@@ -1,3 +1,4 @@
+use derive_more::IsVariant;
 use server_z_macros::TailwindClass;
 use topcoat::{
     Result,
@@ -6,43 +7,37 @@ use topcoat::{
     view::{AttributeValue, Attributes, Child, View, class, component, view},
 };
 
-/// Native HTML input types supported by DaisyUI's `.input` component.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Native text control types supported by the input component.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IsVariant, TailwindClass)]
 pub enum InputType {
     #[default]
+    #[class = "text"]
     Text,
+    #[class = "textarea"]
+    TextArea,
+    #[class = "password"]
     Password,
+    #[class = "email"]
     Email,
+    #[class = "number"]
     Number,
+    #[class = "date"]
     Date,
+    #[class = "datetime-local"]
     DatetimeLocal,
+    #[class = "week"]
     Week,
+    #[class = "month"]
     Month,
+    #[class = "tel"]
     Tel,
+    #[class = "url"]
     Url,
+    #[class = "search"]
     Search,
+    #[class = "time"]
     Time,
     Custom(&'static str),
-}
-
-impl InputType {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::Password => "password",
-            Self::Email => "email",
-            Self::Number => "number",
-            Self::Date => "date",
-            Self::DatetimeLocal => "datetime-local",
-            Self::Week => "week",
-            Self::Month => "month",
-            Self::Tel => "tel",
-            Self::Url => "url",
-            Self::Search => "search",
-            Self::Time => "time",
-            Self::Custom(custom) => custom,
-        }
-    }
 }
 
 /// Input colors matching daisyUI's color system.
@@ -67,6 +62,50 @@ pub enum InputColor {
     Error,
 }
 
+impl InputColor {
+    fn textarea_class(self) -> &'static str {
+        match self {
+            Self::Neutral => "textarea-neutral",
+            Self::Primary => "textarea-primary",
+            Self::Secondary => "textarea-secondary",
+            Self::Accent => "textarea-accent",
+            Self::Info => "textarea-info",
+            Self::Success => "textarea-success",
+            Self::Warning => "textarea-warning",
+            Self::Error => "textarea-error",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, TailwindClass)]
+pub enum InputLabelBasis {
+    #[class = "basis-1/4"]
+    Quarter,
+    #[class = "basis-1/3"]
+    Third,
+    #[default]
+    #[class = "basis-1/2"]
+    Half,
+}
+
+/// Standard fixed widths for the input control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, TailwindClass)]
+pub enum InputControlWidth {
+    #[class = "w-12"]
+    Xxs,
+    #[class = "w-24"]
+    Xs,
+    #[class = "w-48"]
+    Sm,
+    #[default]
+    #[class = "w-64"]
+    Md,
+    #[class = "w-80"]
+    Lg,
+    #[class = "w-96"]
+    Xl,
+}
+
 /// Input sizes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, TailwindClass)]
 pub enum InputSize {
@@ -83,6 +122,18 @@ pub enum InputSize {
     Xl,
 }
 
+impl InputSize {
+    fn textarea_class(self) -> &'static str {
+        match self {
+            Self::Xs => "textarea-xs",
+            Self::Sm => "textarea-sm",
+            Self::Md => "textarea-md",
+            Self::Lg => "textarea-lg",
+            Self::Xl => "textarea-xl",
+        }
+    }
+}
+
 /// Input variants.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, TailwindClass)]
 pub enum InputVariant {
@@ -91,6 +142,15 @@ pub enum InputVariant {
     Default,
     #[class = "input-ghost"]
     Ghost,
+}
+
+impl InputVariant {
+    fn textarea_class(self) -> &'static str {
+        match self {
+            Self::Default => "",
+            Self::Ghost => "textarea-ghost",
+        }
+    }
 }
 
 /// Reads a string attribute from `attrs`, if present.
@@ -132,6 +192,8 @@ fn looks_like_url(value: &str) -> bool {
 /// - native types through `ty`
 /// - all DaisyUI colors, sizes, and the ghost variant
 /// - optional `legend`, `label`, and `hint` field content
+/// - optional horizontal label layout with `horizontal: true`
+/// - optional fixed control widths via `control_width`
 /// - DaisyUI validator styling with `validator: true`
 /// - a stable fieldset and input wrapper hierarchy with optional custom child content
 ///
@@ -149,9 +211,13 @@ pub async fn input(
     #[default] ty: InputType,
     #[default] color: InputColor,
     #[default] size: InputSize,
+    #[default]
+    #[into]
+    control_width: Option<InputControlWidth>,
     #[default] variant: InputVariant,
     #[default(true)] validator: bool,
     #[default(true)] rules_tooltip: bool,
+    #[default(false)] horizontal: bool,
     #[default]
     #[into]
     validation_errors: Vec<&str>,
@@ -167,6 +233,9 @@ pub async fn input(
     label_for: Option<&str>,
     #[default]
     #[into]
+    label_basis: InputLabelBasis,
+    #[default]
+    #[into]
     hint: Option<&str>,
     #[default]
     #[into]
@@ -174,11 +243,23 @@ pub async fn input(
     #[default]
     #[into]
     suffix: Option<&str>,
+    #[default]
+    #[into]
+    value: Option<String>,
     #[default] mut attrs: Attributes,
     #[default] mut inner_attrs: Attributes,
-    #[default] child: Child<'_>,
 ) -> Result<impl View> {
     let has_validation_errors = !validation_errors.is_empty();
+    let is_textarea = ty == InputType::TextArea;
+    let control_width_class = if horizontal && is_textarea {
+        "min-w-0 flex-1"
+    } else {
+        match (control_width, horizontal) {
+            (Some(width), _) => width.to_class(),
+            (None, true) => "min-w-0 flex-1",
+            (None, false) => "w-full",
+        }
+    };
 
     // An explicit `ty` wins over a `type` inherited from generated attributes.
     if ty != InputType::Text {
@@ -195,7 +276,8 @@ pub async fn input(
         attr_str(&inner_attrs, "title").unwrap_or_else(|| "Must match the requested format.".to_owned());
     let is_email = ty == InputType::Email;
     let is_url = ty == InputType::Url;
-    let initial = attr_str(&inner_attrs, "value").unwrap_or_default();
+    let initial_value = value.unwrap_or_else(|| attr_str(&inner_attrs, "value").unwrap_or_default());
+    inner_attrs.remove("value");
     let has_rules = required
         || min_length.is_some()
         || max_length.is_some()
@@ -205,7 +287,8 @@ pub async fn input(
         || is_email
         || is_url;
 
-    let value = signal(cx, move || initial.clone());
+    let signal_initial = initial_value.clone();
+    let value = signal(cx, move || signal_initial.clone());
     // Length in UTF-8 bytes, using the runtime's built-in `len` on both sides.
     let count = expr!(value.get().len());
     // `raw!` must return runtime values via `cx.hydrate(..)`, and `${v}` is a
@@ -273,6 +356,11 @@ pub async fn input(
     let min_len = min_length.unwrap_or(0);
     let max_len = max_length.unwrap_or(usize::MAX);
 
+    let has_rule_descriptions = !rule_descriptions.is_empty();
+    let textarea_rule_descriptions = rule_descriptions.clone();
+    let input_rule_descriptions = rule_descriptions;
+    let textarea_initial_value = initial_value.clone();
+    let input_initial_value = initial_value;
     let oninput = expr!(|e: Event| value.set(e.target.value));
 
     Ok(view! {
@@ -280,63 +368,129 @@ pub async fn input(
             if let Some(legend) = legend {
                 <legend class="fieldset-legend">(legend)</legend>
             }
-            if let Some(label) = label {
-                <label class="label" for=(label_for)>(label)</label>
-            }
-            <label
+            <div
                 class=(class!(
-                    "input",
+                    "flex",
                     "w-full",
-                    color.to_class(),
-                    size.to_class(),
-                    variant.to_class(),
-                    if validator || has_validation_errors { "validator" } else { "" },
-                    if has_validation_errors { "input-error" } else { "" },
+                    "gap-2",
+                    if horizontal { "flex-row items-center" } else { "flex-col" },
                 ))
             >
-                if let Some(prefix) = prefix {
-                    (prefix)
-                }
-                (child)
-                <input
-                    type=(ty.as_str())
-                    class=(class!("grow", inner_attrs.remove("class")))
-                    (inner_attrs)
-                    @input=(oninput)
-                >
-                if let Some(suffix) = suffix {
-                    (suffix)
-                }
-                if rules_tooltip && !rule_descriptions.is_empty() {
-                    <span
-                        class="tooltip tooltip-left cursor-help opacity-60"
-                        tabindex="0"
-                        aria-label="Validation rules"
+                if let Some(label) = label {
+                    <label
+                        class=(class!(
+                            "label",
+                            "whitespace-pre-line",
+                            "min-w-0" if horizontal,
+                            label_basis.to_class() if horizontal,
+                        ))
+                        for=(label_for)
                     >
-                        <div class="tooltip-content text-left">
-                            <ul class="list-disc list-inside whitespace-nowrap">
-                                for rule in rule_descriptions {
-                                    <li>(rule)</li>
-                                }
-                            </ul>
-                        </div>
-                        <svg
-                            class="h-[1em]"
-                            xmlns="http://www.w3.org/2000/svg"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2.5"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        >
-                            <circle cx="12" cy="12" r="10"></circle>
-                            <path d="M12 16v-4"></path>
-                            <path d="M12 8h.01"></path>
-                        </svg>
-                    </span>
+                        (label)
+                    </label>
                 }
-            </label>
+                <label
+                    class=(class!(
+                        "input" if !is_textarea,
+                        "flex flex-col" if is_textarea,
+                        "max-w-full",
+                        if horizontal { "min-w-0 ml-auto" } else { "" },
+                        control_width_class,
+                        color.to_class() if !is_textarea,
+                        size.to_class() if !is_textarea,
+                        variant.to_class() if !is_textarea,
+                        if !is_textarea && (validator || has_validation_errors) {
+                            "validator"
+                        } else {
+                            ""
+                        },
+                        if !is_textarea && has_validation_errors {
+                            "input-error"
+                        } else {
+                            ""
+                        },
+                    ))
+                >
+                    if let Some(prefix) = prefix {
+                        (prefix)
+                    }
+
+                    match ty {
+                        InputType::TextArea => <div class="relative w-full">
+                            <textarea
+                                class=(class!(
+                                    "grow",
+                                    "w-full",
+                                    ty.to_class(),
+                                    color.textarea_class(),
+                                    size.textarea_class(),
+                                    variant.textarea_class(),
+                                    "validator" if validator || has_validation_errors,
+                                    "textarea-error" if has_validation_errors,
+                                    inner_attrs.remove("class"),
+                                ))
+                                (inner_attrs)
+                                @input=(oninput)
+                            >
+                                (textarea_initial_value)
+                            </textarea>
+                            if rules_tooltip && has_rule_descriptions {
+                                <span
+                                    class=(class!(
+                                        "tooltip tooltip-left cursor-help opacity-60 absolute top-3 right-3 z-10",
+                                        "tooltip-error" if has_validation_errors,
+                                    ))
+                                    tabindex="0"
+                                    aria-label="Validation rules"
+                                >
+                                    <div class="tooltip-content text-left">
+                                        <ul class="list-disc list-inside whitespace-nowrap">
+                                            for rule in textarea_rule_descriptions {
+                                                <li>(rule)</li>
+                                            }
+                                        </ul>
+                                    </div>
+                                    <div
+                                        class="iconify solar--info-circle-outline h-4 text-[1rem] text-base-content"
+                                    ></div>
+                                </span>
+                            }
+                        </div>,
+                        _ => <input
+                            type=(ty.to_class())
+                            value=(input_initial_value)
+                            class=(class!(
+                                "grow [&::-webkit-inner-spin-button]:appearance-auto [&::-webkit-inner-spin-button]:opacity-100 [&::-webkit-outer-spin-button]:appearance-auto [&::-webkit-outer-spin-button]:opacity-100",
+                                ty.to_class(),
+                                inner_attrs.remove("class"),
+                            ))
+                            (inner_attrs)
+                            @input=(oninput)
+                        />,
+                    }
+                    if let Some(suffix) = suffix {
+                        (suffix)
+                    }
+                    if rules_tooltip && has_rule_descriptions && !is_textarea {
+                        <span
+                            class="tooltip tooltip-left cursor-help opacity-60 h-4 max-h-4"
+                            tabindex="0"
+                            aria-label="Validation rules"
+                        >
+                            <div class="tooltip-content text-left">
+                                <ul class="list-disc list-inside whitespace-nowrap">
+                                    for rule in input_rule_descriptions {
+                                        <li>(rule)</li>
+                                    }
+                                </ul>
+                            </div>
+                            <div
+                                class="iconify solar--info-circle-outline text-[1rem] text-base-content my-auto"
+                            ></div>
+                        </span>
+                    }
+                </label>
+            </div>
             if validator || has_validation_errors || hint.is_some() {
                 <div class="validator-hint whitespace-normal">
                     for message in validation_errors {
@@ -425,6 +579,11 @@ mod tests {
         view! { input(ty: ty, inner_attrs: inner, validation_errors: errors) }.single().await.unwrap().render(cx)
     }
 
+    async fn render_with_label(horizontal: bool) -> String {
+        let cx = &Cx::new();
+        view! { input(label: "Name", horizontal: horizontal, rules_tooltip: false) }.single().await.unwrap().render(cx)
+    }
+
     /// Returns the opening `<p ...>` tag that precedes `message`.
     fn tag_for<'a>(html: &'a str, message: &str) -> &'a str {
         let end = html.find(message).unwrap_or_else(|| panic!("`{message}` not rendered in {html}"));
@@ -434,6 +593,12 @@ mod tests {
 
     fn is_hidden(html: &str, message: &str) -> bool {
         tag_for(html, message).contains(" hidden")
+    }
+
+    #[test]
+    fn input_type_tailwind_class_supports_custom_values() {
+        assert_eq!(InputType::Text.to_class(), "text");
+        assert_eq!(InputType::Custom("color").to_class(), "color");
     }
 
     #[test]
@@ -464,6 +629,51 @@ mod tests {
         assert_eq!(attr_str(&a, "missing"), None);
         assert!(attr_present(&a, "minlength"));
         assert!(!attr_present(&a, "missing"));
+    }
+
+    #[tokio::test]
+    async fn horizontal_layout_places_control_beside_label() {
+        let vertical = render_with_label(false).await;
+        assert!(vertical.contains("flex-col"), "{vertical}");
+        assert!(vertical.contains("w-full"), "{vertical}");
+
+        let horizontal = render_with_label(true).await;
+        assert!(horizontal.contains("flex-row items-center"), "{horizontal}");
+        assert!(horizontal.contains("min-w-0 flex-1"), "{horizontal}");
+    }
+
+    #[tokio::test]
+    async fn label_rustdoc_newlines_are_preserved_for_display() {
+        let description = "First line.\nSecond line.";
+        let cx = &Cx::new();
+        let html = view! {
+            input(label: description, horizontal: true, rules_tooltip: false)
+        }
+        .single()
+        .await
+        .unwrap()
+        .render(cx);
+
+        assert!(html.contains("whitespace-pre-line"), "{html}");
+        assert!(html.contains("basis-1/2"), "{html}");
+        assert!(html.contains("min-w-0"), "{html}");
+        assert!(html.contains(description), "{html}");
+    }
+
+    #[tokio::test]
+    async fn control_width_selects_standard_widths() {
+        let widths = [
+            (InputControlWidth::Sm, "w-48"),
+            (InputControlWidth::Md, "w-64"),
+            (InputControlWidth::Lg, "w-80"),
+            (InputControlWidth::Xl, "w-96"),
+        ];
+
+        for (width, class) in widths {
+            let cx = &Cx::new();
+            let html = view! { input(control_width: width, rules_tooltip: false) }.single().await.unwrap().render(cx);
+            assert!(html.contains(class), "expected {class} in {html}");
+        }
     }
 
     #[tokio::test]
@@ -592,9 +802,9 @@ mod tests {
         let html = render(InputType::Email, attrs(&[("min", "1")]), vec![]).await;
         assert!(html.contains("cx.hydrate(/"), "{html}");
         let html = render(InputType::Number, attrs(&[("min", "1")]), vec![]).await;
-        assert!(html.contains("cx.hydrate(&str("), "{html}");
+        assert!(html.contains("cx.hydrate(&amp;str("), "{html}");
         let html = render(InputType::Text, attrs(&[("pattern", "a")]), vec![]).await;
-        assert!(html.contains("cx.hydrate(&str("), "{html}");
+        assert!(html.contains("cx.hydrate(&amp;str("), "{html}");
         assert!(!html.contains("[..."), "{html}");
     }
 
@@ -640,5 +850,60 @@ mod tests {
     async fn input_wires_value_tracking() {
         let html = render(InputType::Text, attrs(&[("required", "")]), vec![]).await;
         assert!(html.contains("data-topcoat-on:input"));
+    }
+
+    #[tokio::test]
+    async fn input_initial_value_is_rendered_as_an_attribute() {
+        let cx = &Cx::new();
+        let html =
+            view! { input(ty: InputType::Text, value: "Server name".to_owned()) }.single().await.unwrap().render(cx);
+
+        assert!(html.contains("value=\"Server name\""), "{html}");
+    }
+
+    #[tokio::test]
+    async fn textarea_type_renders_textarea_and_tracks_value() {
+        let html = render(InputType::TextArea, attrs(&[("value", "Description")]), vec![]).await;
+        assert!(html.contains("<textarea"), "{html}");
+        assert!(html.contains("textarea textarea-neutral textarea-md"), "{html}");
+        assert!(!html.contains("class=\"input"), "{html}");
+        assert!(html.contains(">Description</textarea>"), "{html}");
+        assert!(!html.contains("value=\"Description\""), "{html}");
+        assert!(html.contains("data-topcoat-on:input"), "{html}");
+        assert!(!html.contains("<input"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn textarea_tooltip_is_rendered_outside_the_textarea_content() {
+        let html = render(InputType::TextArea, attrs(&[("required", "")]), vec![]).await;
+        let textarea_start = html.find("<textarea").unwrap();
+        let textarea_end = html.find("</textarea>").unwrap();
+        let textarea = &html[textarea_start..textarea_end];
+
+        assert!(!textarea.contains("tooltip"), "{textarea}");
+        assert!(html.contains("tooltip-left"), "{html}");
+        assert!(html.contains("absolute top-3 right-3"), "{html}");
+        assert!(html.contains("Required"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn horizontal_textarea_fills_available_width() {
+        let cx = &Cx::new();
+        let html = view! {
+            input(
+                ty: InputType::TextArea,
+                horizontal: true,
+                control_width: InputControlWidth::Xl,
+                rules_tooltip: false
+            )
+        }
+        .single()
+        .await
+        .unwrap()
+        .render(cx);
+
+        assert!(html.contains("min-w-0 flex-1"), "{html}");
+        assert!(html.contains("w-full textarea"), "{html}");
+        assert!(!html.contains("w-96"), "{html}");
     }
 }

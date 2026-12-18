@@ -53,6 +53,7 @@ any_spawner = { version = "0.3", features = ["tokio"] }
 futures-util = "0.3.34"
 smart-default = "0.7.1"
 itertools = "0.16.0"
+fromsuper = "0.2.1"
 
 [dev-dependencies]
 pretty_assertions = "1"

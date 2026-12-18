@@ -19,7 +19,7 @@ pub async fn breadcrumbs(cx: &Cx, #[default] mut attrs: Attributes, #[default] c
 }
 
 #[component]
-pub async fn breadcrumb_item<T, P, Q, F>(
+pub async fn breadcrumb<T, P, Q, F>(
     cx: &Cx,
     href: Href<T, P, Q, F>,
     #[default] mut attrs: Attributes,

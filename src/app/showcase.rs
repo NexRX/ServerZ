@@ -61,6 +61,15 @@ pub async fn showcase(cx: &Cx) -> Result<impl View> {
                             ty: InputType::Email,
                             attrs: attributes! { placeholder="Email" }
                         )
+                        input_list(
+                            legend: "Numeric list",
+                            hint: "Add up to four distinct whole numbers from 1 to 10.",
+                            ty: InputType::Number,
+                            value: vec!["2".into(), "8".into()],
+                            max_items: 4usize,
+                            unique: true,
+                            inner_attrs: attributes! { min="1" max="10" step="1" }
+                        )
                         <div class="flex items-center gap-4">
                             checkbox(attrs: attributes! { class="checkbox-primary" })
                             toggle(attrs: attributes! { class="toggle-success" })
@@ -96,7 +105,7 @@ pub async fn showcase(cx: &Cx) -> Result<impl View> {
                             button(attrs: attributes! { class="join-item" }, "Next")
                         </div>
                         breadcrumbs(
-                            breadcrumb_item(href: href!(super::home), "Home")
+                            breadcrumb(href: href!(super::home), "Home")
                             <li>"Showcase"</li>
                         )
                     )

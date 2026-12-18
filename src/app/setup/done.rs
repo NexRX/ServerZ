@@ -32,7 +32,7 @@ pub async fn setup_done(cx: &Cx) -> Result<impl View> {
                 aria-label="Setup complete"
             >
                 <div
-                    class="setup-success-ring pointer-events-none absolute inset-0 rounded-full bg-success"
+                    class="anim-success-ring pointer-events-none absolute inset-0 rounded-full bg-success"
                 ></div>
                 <div
                     class="setup-success-check absolute inset-0 z-10 flex items-center justify-center"

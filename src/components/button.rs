@@ -153,6 +153,9 @@ pub async fn button(
     #[default] variant: ButtonVariant,
     #[default] size: ButtonSize,
     #[default] layout: ButtonLayout,
+    #[default]
+    #[into]
+    class: Option<&str>,
     #[default] mut attrs: Attributes,
     #[default] child: Child<'_>,
 ) -> Result<impl View> {
@@ -164,6 +167,7 @@ pub async fn button(
             disabled=(attrs.remove("disabled").is_some() || disabled)
             class=(class!(
                 button_variants(color, variant, size, layout),
+                class.unwrap_or_default(),
                 attrs.remove("class"),
             ))
             (attrs)

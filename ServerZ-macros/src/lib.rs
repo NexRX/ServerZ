@@ -5,7 +5,8 @@ use quote::quote;
 use std::{env, fs, path::PathBuf};
 
 use syn::{
-    Data, DeriveInput, Expr, ExprLit, Lit, LitStr, Meta, Token, parse::Parse, parse::ParseStream, parse_macro_input,
+    Data, DeriveInput, Expr, ExprLit, Fields, Lit, LitStr, Meta, Token, Type, parse::Parse, parse::ParseStream,
+    parse_macro_input,
 };
 
 struct GithubReleaseAssetBytesInput {
@@ -292,9 +293,10 @@ struct FormFieldOptions {
     value: Option<Expr>,
 }
 
-/// Derive macro that generates `to_class()` and `Display` for enums with `#[class("...")]` attributes.
+/// Derive macro that generates `to_class()` and `Display` for enums with `#[class = "..."]` attributes.
 ///
-/// Each variant must have a `#[class = "..."]` attribute specifying its Tailwind class.
+/// Each unit variant must have a `#[class = "..."]` attribute specifying its Tailwind class. An enum may
+/// also include one `Custom(&'static str)` tuple variant, which returns its value directly.
 ///
 /// # Example
 ///
@@ -315,48 +317,63 @@ struct FormFieldOptions {
 #[proc_macro_derive(TailwindClass, attributes(class))]
 pub fn derive_tailwind_class(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
+    expand_tailwind_class(&input).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+fn expand_tailwind_class(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
     let variants = match &input.data {
         Data::Enum(data) => &data.variants,
-        _ => panic!("`TailwindClass` can only be derived for enums"),
+        _ => return Err(syn::Error::new_spanned(name, "`TailwindClass` can only be derived for enums")),
     };
 
-    // Extract class strings from #[class = "..."] attributes
-    let class_strings: Vec<_> = variants
-        .iter()
-        .map(|variant| {
-            let class_value = variant
-                .attrs
-                .iter()
-                .filter_map(|attr| {
-                    if attr.path().is_ident("class") {
-                        if let Meta::NameValue(meta) = &attr.meta {
-                            if let Expr::Lit(ExprLit { lit: Lit::Str(lit_str), .. }) = &meta.value {
-                                return Some(lit_str.value());
-                            }
-                        }
-                    }
-                    None
-                })
-                .next();
-
-            class_value.unwrap_or_else(|| {
-                panic!("Variant `{}::{}` is missing `#[class = \"...\"]` attribute", name, variant.ident)
-            })
-        })
-        .collect();
-
-    let variant_ids: Vec<_> = variants.iter().map(|v| &v.ident).collect();
-
-    // Build match arms with literal class strings
-    let match_arms = variant_ids.iter().zip(class_strings.iter()).map(|(variant, class)| {
-        let class_lit = LitStr::new(class, Span::call_site());
-        quote! {
-            Self::#variant => #class_lit,
+    let mut custom_seen = false;
+    let mut match_arms = Vec::new();
+    for variant in variants {
+        if variant.ident == "Custom" {
+            if custom_seen {
+                return Err(syn::Error::new_spanned(variant, "`TailwindClass` supports at most one `Custom` variant"));
+            }
+            custom_seen = true;
+            let Fields::Unnamed(fields) = &variant.fields else {
+                return Err(syn::Error::new_spanned(variant, "`Custom` must have the form `Custom(&'static str)`"));
+            };
+            if fields.unnamed.len() != 1 || !is_static_str_type(&fields.unnamed[0].ty) {
+                return Err(syn::Error::new_spanned(variant, "`Custom` must have the form `Custom(&'static str)`"));
+            }
+            match_arms.push(quote! { Self::Custom(value) => value, });
+            continue;
         }
-    });
 
-    let expanded = quote! {
+        if !matches!(variant.fields, Fields::Unit) {
+            return Err(syn::Error::new_spanned(
+                variant,
+                "`TailwindClass` variants must be unit variants, except for `Custom(&'static str)`",
+            ));
+        }
+
+        let class_value = variant.attrs.iter().find_map(|attr| {
+            if attr.path().is_ident("class") {
+                if let Meta::NameValue(meta) = &attr.meta {
+                    if let Expr::Lit(ExprLit { lit: Lit::Str(lit_str), .. }) = &meta.value {
+                        return Some(lit_str.value());
+                    }
+                }
+            }
+            None
+        });
+        let Some(class_value) = class_value else {
+            return Err(syn::Error::new_spanned(
+                variant,
+                format!("Variant `{}::{}` is missing `#[class = \"...\"]` attribute", name, variant.ident),
+            ));
+        };
+        let class_lit = LitStr::new(&class_value, Span::call_site());
+        let variant = &variant.ident;
+        match_arms.push(quote! { Self::#variant => #class_lit, });
+    }
+
+    Ok(quote! {
         impl #name {
             /// Returns the Tailwind class string for this variant.
             pub const fn to_class(&self) -> &'static str {
@@ -371,9 +388,15 @@ pub fn derive_tailwind_class(input: TokenStream) -> TokenStream {
                 write!(f, "{}", self.to_class())
             }
         }
-    };
+    })
+}
 
-    TokenStream::from(expanded)
+fn is_static_str_type(ty: &Type) -> bool {
+    let Type::Reference(reference) = ty else {
+        return false;
+    };
+    reference.lifetime.as_ref().is_some_and(|lifetime| lifetime.ident == "static")
+        && matches!(reference.elem.as_ref(), Type::Path(path) if path.qself.is_none() && path.path.is_ident("str"))
 }
 
 /// Derive macro that turns a struct's JSON schema (via `schemars::JsonSchema`)
@@ -382,6 +405,7 @@ pub fn derive_tailwind_class(input: TokenStream) -> TokenStream {
 /// The struct must also derive `schemars::JsonSchema`. The generated enum has:
 ///
 /// - `name(&self) -> &'static str`: the schema property name of the field
+/// - `description(&self) -> &'static str`: the field's Rustdoc description
 /// - `ALL: &'static [Self]`: every variant, in declaration order
 /// - `attrs(&self, cx: &Cx) -> Attributes`: HTML input attributes derived
 ///   from the field's schema, ready to pass as `attrs:` to the `input`
@@ -448,6 +472,7 @@ fn expand_form_validation(input: &DeriveInput) -> syn::Result<proc_macro2::Token
 
     let mut variants = Vec::new();
     let mut names = Vec::new();
+    let mut descriptions = Vec::new();
     let mut values: Vec<Option<Expr>> = Vec::new();
     let mut boolean_fields = Vec::new();
     for field in fields {
@@ -480,8 +505,10 @@ fn expand_form_validation(input: &DeriveInput) -> syn::Result<proc_macro2::Token
             continue;
         }
         let variant = syn::Ident::new(&to_pascal_case(&ident.unraw().to_string()), ident.span());
+        let description = rustdoc_description(&field.attrs);
         variants.push(variant);
         names.push(LitStr::new(&property, ident.span()));
+        descriptions.push(LitStr::new(&description, ident.span()));
         boolean_fields.push(is_bool_type(&field.ty));
         values.push(value);
     }
@@ -526,6 +553,13 @@ fn expand_form_validation(input: &DeriveInput) -> syn::Result<proc_macro2::Token
             pub const fn name(&self) -> &'static str {
                 match self {
                     #(Self::#variants => #names,)*
+                }
+            }
+
+            /// The field's Rustdoc description.
+            pub const fn description(&self) -> &'static str {
+                match self {
+                    #(Self::#variants => #descriptions,)*
                 }
             }
 
@@ -600,6 +634,31 @@ fn expand_form_validation(input: &DeriveInput) -> syn::Result<proc_macro2::Token
     })
 }
 
+fn rustdoc_description(attrs: &[syn::Attribute]) -> String {
+    attrs
+        .iter()
+        .filter_map(|attr| {
+            if !attr.path().is_ident("doc") {
+                return None;
+            }
+            let Meta::NameValue(meta) = &attr.meta else {
+                return None;
+            };
+            let Expr::Lit(ExprLit { lit: Lit::Str(value), .. }) = &meta.value else {
+                return None;
+            };
+            Some(value.value())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
 fn is_bool_type(ty: &syn::Type) -> bool {
     let syn::Type::Path(path) = ty else {
         return false;
@@ -615,4 +674,76 @@ fn to_pascal_case(s: &str) -> String {
             chars.next().map(|c| c.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{expand_form_validation, expand_tailwind_class, rustdoc_description};
+
+    #[test]
+    fn form_validation_exposes_field_rustdoc() {
+        let input: syn::DeriveInput = syn::parse_quote! {
+            struct Form {
+                /// Form field description.
+                field: String,
+            }
+        };
+        let expanded = expand_form_validation(&input).unwrap().to_string();
+
+        assert!(expanded.contains("pub const fn description"));
+        assert!(expanded.contains("\"Form field description.\""));
+    }
+
+    #[test]
+    fn rustdoc_description_preserves_paragraphs() {
+        let attrs: Vec<syn::Attribute> = vec![
+            syn::parse_quote!(#[doc = " First line."]),
+            syn::parse_quote!(#[doc = " "]),
+            syn::parse_quote!(#[doc = " Second line."]),
+        ];
+
+        assert_eq!(rustdoc_description(&attrs), "First line.\n\nSecond line.");
+    }
+
+    #[test]
+    fn tailwind_class_accepts_custom_static_str_variant() {
+        let input: syn::DeriveInput = syn::parse_quote! {
+            enum InputType {
+                #[class = "text"]
+                Text,
+                Custom(&'static str),
+            }
+        };
+        let expanded = expand_tailwind_class(&input).unwrap().to_string();
+
+        assert!(expanded.contains("Self :: Text => \"text\""));
+        assert!(expanded.contains("Self :: Custom (value) => value"));
+    }
+
+    #[test]
+    fn tailwind_class_rejects_duplicate_custom_variants() {
+        let input: syn::DeriveInput = syn::parse_quote! {
+            enum InputType {
+                #[class = "text"]
+                Text,
+                Custom(&'static str),
+                Custom(&'static str),
+            }
+        };
+
+        assert!(expand_tailwind_class(&input).is_err());
+    }
+
+    #[test]
+    fn tailwind_class_rejects_non_static_custom_values() {
+        let input: syn::DeriveInput = syn::parse_quote! {
+            enum InputType {
+                #[class = "text"]
+                Text,
+                Custom(String),
+            }
+        };
+
+        assert!(expand_tailwind_class(&input).is_err());
+    }
 }

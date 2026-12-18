@@ -32,6 +32,7 @@ pub mod hover_3d;
 pub mod hover_gallery;
 pub mod indicator;
 pub mod input;
+pub mod input_list;
 pub mod join;
 pub mod kbd;
 pub mod label;
@@ -113,6 +114,7 @@ pub mod prelude {
     pub use super::hover_gallery::*;
     pub use super::indicator::*;
     pub use super::input::*;
+    pub use super::input_list::*;
     pub use super::join::*;
     pub use super::kbd::*;
     pub use super::label::*;
