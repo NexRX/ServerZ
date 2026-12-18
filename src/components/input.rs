@@ -292,21 +292,21 @@ pub async fn input(
     // Length in UTF-8 bytes, using the runtime's built-in `len` on both sides.
     let count = expr!(value.get().len());
     // `raw!` must return runtime values via `cx.hydrate(..)`, and `${v}` is a
-    // runtime &str object, so it is converted with `&str(..)` first.
+    // runtime String object, so it is converted with `String(..)` first.
     let number = expr!({
         let v = value.get();
         raw!(
-            "cx.hydrate(&str(${v}).trim() === '' ? NaN : Number(&str(${v})))",
+            "cx.hydrate(String(${v}).trim() === '' ? NaN : Number(String(${v})))",
             v.trim().parse::<f64>().unwrap_or(f64::NAN)
         )
     });
     let email_ok = expr!({
         let v = value.get();
-        raw!("cx.hydrate(/^[^\\s@]+@[^\\s@]+$/.test(&str(${v})))", looks_like_email(&v))
+        raw!("cx.hydrate(/^[^\\s@]+@[^\\s@]+$/.test(String(${v})))", looks_like_email(&v))
     });
     let url_ok = expr!({
         let v = value.get();
-        raw!("cx.hydrate(/^[a-z][a-z0-9+.-]*:\\/\\/\\S+$/i.test(&str(${v})))", looks_like_url(&v))
+        raw!("cx.hydrate(/^[a-z][a-z0-9+.-]*:\\/\\/\\S+$/i.test(String(${v})))", looks_like_url(&v))
     });
     // The pattern is only evaluated in the browser; the server render treats it as satisfied.
     let pattern_ok = {
@@ -315,7 +315,7 @@ pub async fn input(
             let v = value.get();
             let p = pattern.clone();
             raw!(
-                "cx.hydrate(&str(${v}) === '' || &str(${p}) === '' || new RegExp('^(?:' + &str(${p}) + ')$', 'v').test(&str(${v})))",
+                "cx.hydrate(String(${v}) === '' || String(${p}) === '' || new RegExp('^(?:' + String(${p}) + ')$', 'v').test(String(${v})))",
                 {
                     let _ = (&v, &p);
                     true
@@ -362,6 +362,7 @@ pub async fn input(
     let textarea_initial_value = initial_value.clone();
     let input_initial_value = initial_value;
     let oninput = expr!(|e: Event| value.set(e.target.value));
+    let password_visible = (ty == InputType::Password).then(|| signal(cx, || false));
 
     Ok(view! {
         <fieldset class=(class!("fieldset", attrs.remove("class"))) (attrs)>
@@ -389,7 +390,7 @@ pub async fn input(
                         (label)
                     </label>
                 }
-                <label
+                <div
                     class=(class!(
                         "input" if !is_textarea,
                         "flex flex-col" if is_textarea,
@@ -456,6 +457,26 @@ pub async fn input(
                                 </span>
                             }
                         </div>,
+                        InputType::Password => {
+                            let password_visible = password_visible
+                                .clone()
+                                .expect("password signal");
+                            <input
+                                :type=$(if password_visible.get() {
+                                    "text"
+                                } else {
+                                    "password"
+                                })
+                                value=(input_initial_value)
+                                class=(class!(
+                                    "grow [&::-webkit-inner-spin-button]:appearance-auto [&::-webkit-inner-spin-button]:opacity-100 [&::-webkit-outer-spin-button]:appearance-auto [&::-webkit-outer-spin-button]:opacity-100",
+                                    ty.to_class(),
+                                    inner_attrs.remove("class"),
+                                ))
+                                (inner_attrs)
+                                @input=(oninput)
+                            />
+                        }
                         _ => <input
                             type=(ty.to_class())
                             value=(input_initial_value)
@@ -470,6 +491,30 @@ pub async fn input(
                     }
                     if let Some(suffix) = suffix {
                         (suffix)
+                    }
+                    if let Some(password_visible) = password_visible {
+                        <button
+                            type="button"
+                            class="tooltip tooltip-left inline-flex h-4 w-4 cursor-pointer items-center justify-center opacity-60 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2"
+                            :aria-label=$(if password_visible.get() {
+                                "Hide password"
+                            } else {
+                                "Show password"
+                            })
+                            :aria-pressed=$(password_visible.get())
+                            @click=$(|_e: Event| password_visible.set(
+                                    !password_visible.get(),
+                                ))
+                        >
+                            <div class="tooltip-content">
+                                $(if password_visible.get() {
+                                    "Hide password"
+                                } else {
+                                    "Show password"
+                                })
+                            </div>
+                            <div class="iconify solar--eye-bold-duotone text-[1rem]"></div>
+                        </button>
                     }
                     if rules_tooltip && has_rule_descriptions && !is_textarea {
                         <span
@@ -489,7 +534,7 @@ pub async fn input(
                             ></div>
                         </span>
                     }
-                </label>
+                </div>
             </div>
             if validator || has_validation_errors || hint.is_some() {
                 <div class="validator-hint whitespace-normal">
@@ -795,6 +840,24 @@ mod tests {
         assert!(html.contains("validator"));
     }
 
+    #[tokio::test]
+    async fn password_input_renders_visibility_toggle() {
+        let html = render(InputType::Password, Attributes::new(), vec![]).await;
+
+        assert!(html.contains("solar--eye-bold-duotone"), "{html}");
+        assert!(html.contains("<div class=\"input"), "{html}");
+        assert!(!html.contains("<label class=\"input"), "{html}");
+        assert!(html.contains("tooltip-content"), "{html}");
+        assert!(html.contains("data-topcoat-on:click"), "{html}");
+        assert!(html.contains("data-topcoat-bind:type"), "{html}");
+        assert!(html.contains("Show password"), "{html}");
+        assert!(!html.contains("::topcoat::dep"), "{html}");
+
+        let html = render(InputType::Text, Attributes::new(), vec![]).await;
+        assert!(!html.contains("solar--eye-bold-duotone"), "{html}");
+        assert!(!html.contains("data-topcoat-bind:type"), "{html}");
+    }
+
     /// Every `raw!` snippet must return a runtime value, not a JS primitive,
     /// or the browser binding throws and the message never updates.
     #[tokio::test]
@@ -802,9 +865,9 @@ mod tests {
         let html = render(InputType::Email, attrs(&[("min", "1")]), vec![]).await;
         assert!(html.contains("cx.hydrate(/"), "{html}");
         let html = render(InputType::Number, attrs(&[("min", "1")]), vec![]).await;
-        assert!(html.contains("cx.hydrate(&amp;str("), "{html}");
+        assert!(html.contains("cx.hydrate(String("), "{html}");
         let html = render(InputType::Text, attrs(&[("pattern", "a")]), vec![]).await;
-        assert!(html.contains("cx.hydrate(&amp;str("), "{html}");
+        assert!(html.contains("cx.hydrate(String("), "{html}");
         assert!(!html.contains("[..."), "{html}");
     }
 

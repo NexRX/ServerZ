@@ -1415,8 +1415,7 @@ dependencies = [
 [[package]]
 name = "fromsuper"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b98d244c60cbd7e58411521d6fd3e150aabe3e49c656ea91b65bcce420e8df3"
+source = "git+https://github.com/NexRX/fromsuper#54bf6f5ca1f98ec96bf91c95ac88b93a8489fe6c"
 dependencies = [
  "fromsuper_macros",
 ]
@@ -1424,8 +1423,7 @@ dependencies = [
 [[package]]
 name = "fromsuper_macros"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fb0af35955bf7345859de1adf5f606a8c89109f1386b1c3ad4fc675862e1062"
+source = "git+https://github.com/NexRX/fromsuper#54bf6f5ca1f98ec96bf91c95ac88b93a8489fe6c"
 dependencies = [
  "darling 0.14.4",
  "proc-macro2",

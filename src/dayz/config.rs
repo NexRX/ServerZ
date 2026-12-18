@@ -1,4 +1,4 @@
-use crate::dayz::server::Server;
+use crate::{crypto::Secret, dayz::server::Server};
 use core::fmt;
 use derive_more::Eq;
 use serde::{Serialize, ser};
@@ -44,12 +44,12 @@ pub struct ServerConfig {
     pub motd_interval: u32,
 
     /// [Security] Password to connect to the server.
-    #[default(String::new())]
-    pub password: String,
+    #[default(Secret::default())]
+    pub password: Secret,
 
     /// [Security] Password to become a server admin.
-    #[default(String::new())]
-    pub password_admin: String,
+    #[default(Secret::default())]
+    pub password_admin: Secret,
 
     /// [Security] Enable/disable whitelist (value 0-1).
     #[default(ConfigFlag::Off)]
@@ -327,6 +327,23 @@ pub enum ConfigFlag {
     #[default]
     Off = 0,
     On = 1,
+}
+
+impl From<bool> for ConfigFlag {
+    fn from(value: bool) -> Self {
+        match value {
+            true => Self::On,
+            false => Self::Off,
+        }
+    }
+}
+impl From<ConfigFlag> for bool {
+    fn from(value: ConfigFlag) -> Self {
+        match value {
+            ConfigFlag::On => true,
+            ConfigFlag::Off => false,
+        }
+    }
 }
 
 impl From<ConfigFlag> for u8 {

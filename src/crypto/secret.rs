@@ -5,10 +5,24 @@ use password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{fmt::Debug, path::Path};
+use toasty::Embed;
 
-#[derive(Clone, Validate, JsonSchema, Deref, DerefMut, Display, Serialize, Deserialize, Hash)]
+#[derive(Clone, Validate, JsonSchema, Deref, DerefMut, Display, Serialize, Deserialize, Hash, Default, Embed)]
 #[repr(transparent)]
 pub struct Secret(#[garde(length(min = 3, max = 255))] pub String);
+
+impl Secret {
+    /// custom validator allowing empty passwords
+    pub fn allow_empty(value: &Secret, _: &&&()) -> garde::Result {
+        const MIN: usize = 3;
+        let length = value.0.chars().count();
+        if length == 0 || (MIN..=255).contains(&length) {
+            Ok(())
+        } else {
+            Err(garde::Error::new(format!("must be empty or between {MIN} and 255 characters")))
+        }
+    }
+}
 
 impl Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

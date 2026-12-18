@@ -46,6 +46,9 @@ pub enum ToggleSize {
 #[component]
 pub async fn toggle(
     cx: &Cx,
+    #[default]
+    #[into]
+    class: Option<&str>,
     #[default] color: ToggleColor,
     #[default] size: ToggleSize,
     #[default] mut attrs: Attributes,
@@ -57,6 +60,7 @@ pub async fn toggle(
                 "toggle",
                 color.to_class(),
                 size.to_class(),
+                class.unwrap_or_default() if class.is_some(),
                 attrs.remove("class"),
             ))
             (attrs)
