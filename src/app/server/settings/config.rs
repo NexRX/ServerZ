@@ -209,13 +209,16 @@ struct SecuritySettings {
     #[garde(custom(Secret::allow_empty))]
     pub password_admin: Secret,
     /// Enable/disable whitelist (value 0-1).
+    #[serde(default)]
     #[garde(skip)]
     #[fromsuper(into)]
     pub enable_whitelist: bool,
     /// Disables the usage of `ban.txt` (default: false).
+    #[serde(default)]
     #[garde(skip)]
     pub disable_banlist: bool,
     /// Disables usage of `priority.txt` (default: false).
+    #[serde(default)]
     #[garde(skip)]
     pub disable_prioritylist: bool,
 
@@ -224,11 +227,13 @@ struct SecuritySettings {
     pub verify_signatures: u8,
 
     /// When enabled, the server will allow the connection only to clients with the same `.exe` revision as the server (value 0-1).
+    #[serde(default)]
     #[garde(skip)]
     #[fromsuper(into)]
     pub force_same_build: bool,
 
     /// If set to 1, enables connection of clients with the `-filePatching` launch parameter enabled.
+    #[serde(default)]
     #[garde(skip)]
     #[fromsuper(into)]
     pub allow_file_patching: bool,
@@ -263,6 +268,10 @@ async fn patch_security(cx: &Cx, Form(input): Form<SecuritySettings>) -> Result<
 #[component]
 async fn security(cx: &Cx) -> Result<impl View> {
     let server = server::server_guard(cx).await?;
+    let mut password_attrs = SecuritySettingsValidation::Password.attrs(cx);
+    password_attrs.remove("required");
+    let mut password_admin_attrs = SecuritySettingsValidation::PasswordAdmin.attrs(cx);
+    password_admin_attrs.remove("required");
 
     Ok(view! {
         <form
@@ -279,7 +288,7 @@ async fn security(cx: &Cx) -> Result<impl View> {
                     legend: "Password",
                     label: SecuritySettingsValidation::Password.description(),
                     label_for: SecuritySettingsValidation::Password.name(),
-                    inner_attrs: SecuritySettingsValidation::Password.attrs(cx),
+                    inner_attrs: password_attrs,
                     control_width: InputControlWidth::Md,
                     ty: InputType::Password,
                     horizontal: true,
@@ -289,11 +298,72 @@ async fn security(cx: &Cx) -> Result<impl View> {
                     legend: "Admin Password",
                     label: SecuritySettingsValidation::PasswordAdmin.description(),
                     label_for: SecuritySettingsValidation::PasswordAdmin.name(),
-                    inner_attrs: SecuritySettingsValidation::PasswordAdmin.attrs(cx),
+                    inner_attrs: password_admin_attrs,
                     control_width: InputControlWidth::Md,
                     ty: InputType::Password,
                     horizontal: true,
                     value: server.config.password_admin.to_string()
+                )
+                input(
+                    legend: "Enable Whitelist",
+                    label: SecuritySettingsValidation::EnableWhitelist.description(),
+                    label_for: SecuritySettingsValidation::EnableWhitelist.name(),
+                    inner_attrs: SecuritySettingsValidation::EnableWhitelist.attrs(cx),
+                    control_width: InputControlWidth::Md,
+                    ty: InputType::Toggle,
+                    horizontal: true,
+                    value: server.config.enable_whitelist.html_value()
+                )
+                input(
+                    legend: "Disable Banlist",
+                    label: SecuritySettingsValidation::DisableBanlist.description(),
+                    label_for: SecuritySettingsValidation::DisableBanlist.name(),
+                    inner_attrs: SecuritySettingsValidation::DisableBanlist.attrs(cx),
+                    control_width: InputControlWidth::Md,
+                    ty: InputType::Toggle,
+                    horizontal: true,
+                    value: server.config.disable_banlist.to_string()
+                )
+                input(
+                    legend: "Disable Prioritylist",
+                    label: SecuritySettingsValidation::DisablePrioritylist.description(),
+                    label_for: SecuritySettingsValidation::DisablePrioritylist.name(),
+                    inner_attrs: SecuritySettingsValidation::DisablePrioritylist.attrs(
+                        cx,
+                    ),
+                    control_width: InputControlWidth::Md,
+                    ty: InputType::Toggle,
+                    horizontal: true,
+                    value: server.config.disable_prioritylist.to_string()
+                )
+                input(
+                    legend: "Verify Signitures",
+                    label: SecuritySettingsValidation::VerifySignatures.description(),
+                    label_for: SecuritySettingsValidation::VerifySignatures.name(),
+                    inner_attrs: SecuritySettingsValidation::VerifySignatures.attrs(cx),
+                    control_width: InputControlWidth::Md,
+                    horizontal: true,
+                    value: server.config.verify_signatures.to_string()
+                )
+                input(
+                    legend: "Force Same Build",
+                    label: SecuritySettingsValidation::ForceSameBuild.description(),
+                    label_for: SecuritySettingsValidation::ForceSameBuild.name(),
+                    inner_attrs: SecuritySettingsValidation::ForceSameBuild.attrs(cx),
+                    control_width: InputControlWidth::Md,
+                    ty: InputType::Toggle,
+                    horizontal: true,
+                    value: server.config.force_same_build.html_value()
+                )
+                input(
+                    legend: "Allow File Patching",
+                    label: SecuritySettingsValidation::AllowFilePatching.description(),
+                    label_for: SecuritySettingsValidation::AllowFilePatching.name(),
+                    inner_attrs: SecuritySettingsValidation::AllowFilePatching.attrs(cx),
+                    control_width: InputControlWidth::Md,
+                    ty: InputType::Toggle,
+                    horizontal: true,
+                    value: server.config.allow_file_patching.html_value()
                 )
                 button(
                     ty: ButtonType::Submit,
@@ -310,4 +380,22 @@ async fn security(cx: &Cx) -> Result<impl View> {
             )
         </form>
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn security_form_allows_empty_passwords_and_omitted_toggles() {
+        let Form(input) = Form::<SecuritySettings>::from_bytes(b"password=&password_admin=&verify_signatures=0")
+            .expect("parse security form");
+
+        assert!(input.validate().is_ok());
+        assert!(!input.enable_whitelist);
+        assert!(!input.disable_banlist);
+        assert!(!input.disable_prioritylist);
+        assert!(!input.force_same_build);
+        assert!(!input.allow_file_patching);
+    }
 }

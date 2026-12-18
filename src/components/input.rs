@@ -7,7 +7,7 @@ use topcoat::{
     view::{AttributeValue, Attributes, Child, View, class, component, view},
 };
 
-/// Native text control types supported by the input component.
+/// Native input control types supported by the input component.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IsVariant, TailwindClass)]
 pub enum InputType {
     #[default]
@@ -17,6 +17,8 @@ pub enum InputType {
     TextArea,
     #[class = "password"]
     Password,
+    #[class = "checkbox"]
+    Toggle,
     #[class = "email"]
     Email,
     #[class = "number"]
@@ -251,6 +253,7 @@ pub async fn input(
 ) -> Result<impl View> {
     let has_validation_errors = !validation_errors.is_empty();
     let is_textarea = ty == InputType::TextArea;
+    let is_toggle = ty == InputType::Toggle;
     let control_width_class = if horizontal && is_textarea {
         "min-w-0 flex-1"
     } else {
@@ -265,6 +268,9 @@ pub async fn input(
     if ty != InputType::Text {
         inner_attrs.remove("type");
     }
+    if is_toggle {
+        inner_attrs.remove("required");
+    }
 
     let required = attr_present(&inner_attrs, "required");
     let min_length = attr_str(&inner_attrs, "minlength").and_then(|v| v.parse::<usize>().ok());
@@ -277,7 +283,15 @@ pub async fn input(
     let is_email = ty == InputType::Email;
     let is_url = ty == InputType::Url;
     let initial_value = value.unwrap_or_else(|| attr_str(&inner_attrs, "value").unwrap_or_default());
+    let toggle_checked = match initial_value.as_str() {
+        "true" => true,
+        "false" => false,
+        _ => attr_present(&inner_attrs, "checked"),
+    };
     inner_attrs.remove("value");
+    if is_toggle {
+        inner_attrs.remove("checked");
+    }
     let has_rules = required
         || min_length.is_some()
         || max_length.is_some()
@@ -392,20 +406,22 @@ pub async fn input(
                 }
                 <div
                     class=(class!(
-                        "input" if !is_textarea,
+                        "input" if !is_textarea && !is_toggle,
                         "flex flex-col" if is_textarea,
-                        "max-w-full",
+                        "max-w-full" if !is_toggle,
                         if horizontal { "min-w-0 ml-auto" } else { "" },
-                        control_width_class,
-                        color.to_class() if !is_textarea,
-                        size.to_class() if !is_textarea,
-                        variant.to_class() if !is_textarea,
-                        if !is_textarea && (validator || has_validation_errors) {
+                        control_width_class if !is_toggle,
+                        color.to_class() if !is_textarea && !is_toggle,
+                        size.to_class() if !is_textarea && !is_toggle,
+                        variant.to_class() if !is_textarea && !is_toggle,
+                        if !is_textarea
+                            && !is_toggle
+                            && (validator || has_validation_errors) {
                             "validator"
                         } else {
                             ""
                         },
-                        if !is_textarea && has_validation_errors {
+                        if !is_textarea && !is_toggle && has_validation_errors {
                             "input-error"
                         } else {
                             ""
@@ -477,6 +493,17 @@ pub async fn input(
                                 @input=(oninput)
                             />
                         }
+                        InputType::Toggle => <input
+                            type=(ty.to_class())
+                            checked=(toggle_checked)
+                            value=(input_initial_value)
+                            class=(class!(
+                                "toggle checked:bg-primary checked:border-base-300",
+                                inner_attrs.remove("class"),
+                            ))
+                            (inner_attrs)
+                            @input=(oninput)
+                        />,
                         _ => <input
                             type=(ty.to_class())
                             value=(input_initial_value)
@@ -516,7 +543,10 @@ pub async fn input(
                             <div class="iconify solar--eye-bold-duotone text-[1rem]"></div>
                         </button>
                     }
-                    if rules_tooltip && has_rule_descriptions && !is_textarea {
+                    if rules_tooltip
+                        && has_rule_descriptions
+                        && !is_textarea
+                        && ty != InputType::Toggle {
                         <span
                             class="tooltip tooltip-left cursor-help opacity-60 h-4 max-h-4"
                             tabindex="0"
@@ -644,6 +674,46 @@ mod tests {
     fn input_type_tailwind_class_supports_custom_values() {
         assert_eq!(InputType::Text.to_class(), "text");
         assert_eq!(InputType::Custom("color").to_class(), "color");
+    }
+
+    #[test]
+    fn toggle_input_type_uses_checkbox() {
+        assert_eq!(InputType::Toggle.to_class(), "checkbox");
+    }
+
+    #[tokio::test]
+    async fn toggle_renders_checkbox_with_daisyui_class() {
+        let html = render(InputType::Toggle, Attributes::new(), vec![]).await;
+        let start = html.find("<input").expect("input element");
+        let end = start + html[start..].find('>').expect("input end");
+        let input = &html[start..=end];
+
+        assert!(input.contains("type=\"checkbox\""), "{input}");
+        assert!(input.contains("class=\"toggle"), "{input}");
+    }
+
+    #[tokio::test]
+    async fn toggle_does_not_inherit_required_for_boolean_fields() {
+        let html = render(InputType::Toggle, attrs(&[("required", "")]), vec![]).await;
+        let start = html.find("<input").expect("input element");
+        let end = start + html[start..].find("/>").expect("input end") + 1;
+        let input = &html[start..=end];
+
+        assert!(!input.contains(" required"), "{input}");
+        assert!(!html.contains("This field is required."), "{html}");
+    }
+
+    #[tokio::test]
+    async fn toggle_checked_state_comes_from_boolean_value() {
+        let checked_html = render(InputType::Toggle, attrs(&[("value", "true")]), vec![]).await;
+        let start = checked_html.find("<input").expect("input element");
+        let end = start + checked_html[start..].find("/>").expect("input end") + 1;
+        assert!(checked_html[start..=end].contains(" checked="), "{checked_html}");
+
+        let unchecked_html = render(InputType::Toggle, attrs(&[("value", "false")]), vec![]).await;
+        let start = unchecked_html.find("<input").expect("input element");
+        let end = start + unchecked_html[start..].find("/>").expect("input end") + 1;
+        assert!(!unchecked_html[start..=end].contains(" checked="), "{unchecked_html}");
     }
 
     #[test]

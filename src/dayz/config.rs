@@ -329,6 +329,16 @@ pub enum ConfigFlag {
     On = 1,
 }
 
+impl ConfigFlag {
+    pub fn html_value(self) -> String {
+        match self {
+            ConfigFlag::Off => "false",
+            ConfigFlag::On => "true",
+        }
+        .to_string()
+    }
+}
+
 impl From<bool> for ConfigFlag {
     fn from(value: bool) -> Self {
         match value {
