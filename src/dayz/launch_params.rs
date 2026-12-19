@@ -10,7 +10,7 @@ pub const DEFAULT_ADMIN_LOGS: bool = true;
 pub const DEFAULT_NET_LOGS: bool = true;
 pub const DEFAULT_FREEZE_CHECK: bool = true;
 pub const DEFAULT_FILE_PATCHING: bool = true;
-pub const DEFAULT_LIMIT_FPS: u8 = 120;
+pub const DEFAULT_LIMIT_FPS: u16 = 120;
 
 // these are relative to the server
 pub const SERVER_PROFILE_RELATIVE_PATH: &str = "profile";
@@ -38,7 +38,7 @@ pub struct LaunchParams {
     pub port: u16,
     /// Sets the number of logical CPU cores to use for parallel tasks processing. It should be less or equal than the numbers of available cores.
     #[default(default_cpus())]
-    pub cpu_count: u8,
+    pub cpu_count: u16,
     /// Enables all log messages in the server RPT file
     #[default(DEFAULT_DO_LOGS)]
     pub do_logs: bool,
@@ -56,7 +56,7 @@ pub struct LaunchParams {
     pub file_patching: bool,
     /// Limits server FPS to specified value (current max is 200) to lower CPU usage of low population servers.
     #[default(DEFAULT_LIMIT_FPS)]
-    pub limit_fps: u8,
+    pub limit_fps: u16,
     /// Defines custom root folder for storage location.
     #[default(Option::<String>::None)]
     pub storage_path: Option<String>,
@@ -117,6 +117,6 @@ impl Singleton for LaunchParams {
     }
 }
 
-pub fn default_cpus() -> u8 {
-    std::thread::available_parallelism().map(|v| v.get() as u8).unwrap_or(1)
+pub fn default_cpus() -> u16 {
+    std::thread::available_parallelism().map(|v| v.get() as u16).unwrap_or(1)
 }

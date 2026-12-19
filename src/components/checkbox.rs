@@ -51,12 +51,23 @@ pub async fn checkbox(
     #[default]
     #[into]
     label: Option<&str>,
+    #[default(false)] value: bool,
     #[default] mut attrs: Attributes,
 ) -> Result<impl View> {
+    let hidden_name = attrs.get("name").cloned();
+    attrs.remove("required");
+    attrs.remove("value");
+
     Ok(view! {
         <label class="label">
+            if let Some(name) = hidden_name {
+                <input type="hidden" name=(name) value="false" disabled=(value)>
+            }
             <input
                 type="checkbox"
+                checked=(value)
+                value="true"
+                data-on:change="el.previousElementSibling && (el.previousElementSibling.disabled = el.checked)"
                 class=(class!(
                     "checkbox",
                     color.to_class(),

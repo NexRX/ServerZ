@@ -11,7 +11,7 @@ use futures_util::{Stream, stream};
 use std::time::Duration;
 use topcoat::Error;
 use topcoat::router::content::sse::{self, KeepAlive, Sse};
-use topcoat::router::{href, query_params, route};
+use topcoat::router::{query_params, route};
 use topcoat::runtime::{Event, connected, procedure};
 use topcoat::view::{attributes, live};
 use topcoat::{
@@ -234,7 +234,7 @@ async fn settings_btn(cx: &Cx) -> Result<impl View> {
             placement: TooltipPlacement::Left,
             <a
                 class="iconify text-2xl align-text-bottom solar--settings-bold-duotone hover:text-primary hover:cursor-pointer"
-                href=(href!(super::settings_config_page))
+                href=(super::default_ref())
             ></a>
         )
     })

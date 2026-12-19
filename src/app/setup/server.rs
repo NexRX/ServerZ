@@ -32,15 +32,15 @@ struct ServerCreation {
     #[garde(length(min = 1))]
     #[form(value = DEFAULT_SERVER_PATH)]
     server_path: String,
-    #[garde(range(min = 1, max = 64))]
+    #[garde(range(min = 1, max = 256))]
     #[form(value = default_cpus())]
-    cpu_cores: u8,
+    cpu_cores: u16,
     #[garde(range(min = 1))]
     #[form(value = DEFAULT_SERVER_PORT)]
     port: u16,
-    #[garde(range(max = 200))]
+    #[garde(range(max = 9999))]
     #[form(value = DEFAULT_LIMIT_FPS)]
-    limit_fps: u8,
+    limit_fps: u16,
     #[garde(skip)]
     #[serde(default)]
     #[form(value = DEFAULT_DO_LOGS)]
@@ -126,15 +126,18 @@ pub async fn setup_server(cx: &Cx) -> Result<impl View> {
                     class: "border border-base-300 rounded-box p-4",
                     checkbox(
                         label: "General (Do)",
-                        attrs: ServerCreationValidation::DoLogs.attrs(cx)
+                        attrs: ServerCreationValidation::DoLogs.attrs(cx),
+                        value: DEFAULT_DO_LOGS
                     )
                     checkbox(
                         label: "Admin",
-                        attrs: ServerCreationValidation::AdminLogs.attrs(cx)
+                        attrs: ServerCreationValidation::AdminLogs.attrs(cx),
+                        value: DEFAULT_ADMIN_LOGS
                     )
                     checkbox(
                         label: "Network",
-                        attrs: ServerCreationValidation::NetLogs.attrs(cx)
+                        attrs: ServerCreationValidation::NetLogs.attrs(cx),
+                        value: DEFAULT_NET_LOGS
                     )
                 )
             </div>

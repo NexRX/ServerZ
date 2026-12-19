@@ -1,7 +1,9 @@
 pub mod config;
+pub mod launcher;
 pub mod mods;
 
 pub use config::*;
+pub use launcher::*;
 pub use mods::*;
 use tracing::instrument;
 
@@ -13,11 +15,16 @@ use topcoat::{
     view::{AttributeValueViewParts, View, attributes, class, component, view},
 };
 
+pub fn default_ref<'a>() -> Href<launcher_page, (), (), &'a str> {
+    href!(launcher_page)
+}
+
 const SUCCESS_CHECK_ELEMENT: &str =
     r#"<div class="iconify solar--check-circle-bold-duotone text-success text-2xl anim-success-circle"></div>"#;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 enum SettingsPage {
+    Launcher,
     Config,
     Mods,
 }
@@ -25,13 +32,25 @@ enum SettingsPage {
 impl SettingsPage {
     pub fn to_display_name(self) -> &'static str {
         match self {
+            SettingsPage::Launcher => launcher::PAGE_DISPLAY_NAME,
             SettingsPage::Config => config::PAGE_DISPLAY_NAME,
             SettingsPage::Mods => mods::PAGE_DISPLAY_NAME,
         }
     }
 
+    pub fn to_iconify(self) -> &'static str {
+        match self {
+            SettingsPage::Launcher => tw!("solar--rocket-2-bold-duotone"),
+            SettingsPage::Config => tw!("solar--columns-3-cog-bold-duotone"),
+            SettingsPage::Mods => tw!("solar:widget-2-bold-duotone"),
+        }
+    }
+
     #[instrument(level = "Debug", skip_all, ret, err)]
     pub fn from_current(cx: &Cx) -> Result<Self> {
+        if href!(launcher_page).is_current(cx) {
+            return Ok(Self::Launcher);
+        };
         if href!(settings_config_page).is_current(cx) {
             return Ok(Self::Config);
         };
@@ -59,6 +78,7 @@ async fn settings_config(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                     tabindex="-1"
                     class="menu menu-sm dropdown-content bg-base-200 rounded-box z-1 mt-3 p-2 shadow flex w-full flex-row gap-4"
                 >
+                    nav_link(href: href!(launcher_page), page: SettingsPage::Launcher)
                     nav_link(
                         href: href!(settings_config_page),
                         page: SettingsPage::Config
@@ -91,7 +111,12 @@ where
                 ))
             },
             href: href,
-            <div class="iconify solar--columns-3-cog-bold-duotone mr-1 text-xl"></div>
+            <div
+                class=(class!(
+                    "iconify solar--columns-3-cog-bold-duotone mr-1 text-xl",
+                    page.to_iconify(),
+                ))
+            ></div>
             (page.to_display_name())
         )
     })
