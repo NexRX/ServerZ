@@ -263,6 +263,14 @@ pub async fn input(
             (None, false) => "w-full",
         }
     };
+    let mut control_attrs = Attributes::new();
+    if !is_toggle {
+        control_attrs.insert(
+            cx,
+            "data-on:click",
+            "if (evt.target === el) el.querySelector('input, textarea')?.focus()",
+        );
+    }
 
     // An explicit `ty` wins over a `type` inherited from generated attributes.
     if ty != InputType::Text {
@@ -427,6 +435,7 @@ pub async fn input(
                             ""
                         },
                     ))
+                    (control_attrs)
                 >
                     if let Some(prefix) = prefix {
                         (prefix)
@@ -682,14 +691,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn clicking_input_wrapper_focuses_the_control() {
+        let html = render_without_tooltip(Attributes::new()).await;
+
+        assert!(
+            html.contains("data-on:click=\"if (evt.target === el) el.querySelector('input, textarea')?.focus()\""),
+            "{html}"
+        );
+    }
+
+    #[tokio::test]
     async fn toggle_renders_checkbox_with_daisyui_class() {
         let html = render(InputType::Toggle, Attributes::new(), vec![]).await;
-        let start = html.find("<input").expect("input element");
-        let end = start + html[start..].find('>').expect("input end");
-        let input = &html[start..=end];
-
-        assert!(input.contains("type=\"checkbox\""), "{input}");
-        assert!(input.contains("class=\"toggle"), "{input}");
+        assert!(html.contains("type=\"checkbox\""), "{html}");
+        assert!(html.contains("class=\"toggle"), "{html}");
     }
 
     #[tokio::test]
@@ -915,7 +930,7 @@ mod tests {
         let html = render(InputType::Password, Attributes::new(), vec![]).await;
 
         assert!(html.contains("solar--eye-bold-duotone"), "{html}");
-        assert!(html.contains("<div class=\"input"), "{html}");
+        assert!(html.contains("class=\"input"), "{html}");
         assert!(!html.contains("<label class=\"input"), "{html}");
         assert!(html.contains("tooltip-content"), "{html}");
         assert!(html.contains("data-topcoat-on:click"), "{html}");

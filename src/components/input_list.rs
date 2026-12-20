@@ -2,6 +2,7 @@ use serde::{Deserialize, Deserializer, de::Error as _};
 use topcoat::{
     Result,
     context::Cx,
+    runtime::{Event, expr, signal},
     view::{Attributes, View, class, component, element_id, view},
 };
 
@@ -45,9 +46,117 @@ pub async fn input_list(
     #[default] mut attrs: Attributes,
     #[default] mut inner_attrs: Attributes,
 ) -> Result<impl View> {
-    let payload = serde_json::to_string(&value).expect("a list of strings always serializes to JSON");
+    let id = element_id(cx);
     let error_id = element_id(cx);
-    let is_empty = value.is_empty();
+    let items = signal(cx, || value.clone());
+    // Row buttons carry their one-based position as a string. Empty means a new item.
+    let editing = signal(cx, String::new);
+    let pending = signal(cx, || false);
+    let draft_error = signal(cx, String::new);
+    let min_message = format!("Add at least {min_items} {}.", if min_items == 1 { "item" } else { "items" });
+    let max = max_items.unwrap_or(usize::MAX);
+    let max_message = format!("Use no more than {max} items.");
+    let payload = expr!({
+        let list = items.get();
+        raw!("cx.hydrate(JSON.stringify(${list}.dehydrate().v))", serde_json::to_string(&list).unwrap())
+    });
+    let list_error = expr!({
+        let list = items.get();
+        let duplicate = if unique {
+            let list_for_unique = list.clone();
+            raw!(
+                "cx.hydrate(new Set(${list_for_unique}.dehydrate().v).size !== Number(${list_for_unique}.len()))",
+                list_for_unique.iter().collect::<std::collections::HashSet<_>>().len() != list_for_unique.len()
+            )
+        } else {
+            false
+        };
+        if list.len() < min_items {
+            min_message.clone()
+        } else if list.len() > max {
+            max_message.clone()
+        } else if duplicate {
+            "Remove or edit duplicate items.".to_owned()
+        } else {
+            "".to_owned()
+        }
+    });
+    let error = expr!(if draft_error.get().is_empty() { list_error.clone() } else { draft_error.get() });
+    let on_input = expr!(|e: Event| {
+        let text = e.target.value;
+        let row = editing.get();
+        let active =
+            if row.is_empty() { raw!("cx.hydrate(document.getElementById(${id}).hasDraft)", false) } else { true };
+        pending.set(active);
+        let native = raw!("cx.hydrate(document.getElementById(${id}).itemError())", String::new());
+        let list = items.get();
+        let full = if row.is_empty() { list.len() >= max } else { false };
+        let duplicate = if unique {
+            raw!(
+                "cx.hydrate(${list}.dehydrate().v.some((v, i) => i + 1 !== Number(${row}) && v === String(${text})))",
+                false
+            )
+        } else {
+            false
+        };
+        draft_error.set(if !active {
+            "".to_owned()
+        } else if !native.is_empty() {
+            native
+        } else if text.trim().is_empty() {
+            "Enter a value.".to_owned()
+        } else if full {
+            max_message.clone()
+        } else if duplicate {
+            "This item is already in the list.".to_owned()
+        } else {
+            "".to_owned()
+        });
+    });
+    let on_invalid = expr!(|_e: Event| {
+        draft_error.set(raw!("cx.hydrate(document.getElementById(${id}).draft.validationMessage)", String::new()));
+    });
+    let on_click = expr!(|e: Event| {
+        let action = e.target.name;
+        if action.is_empty() {
+            return;
+        }
+        let editor_action = if action == "save" { true } else { action == "cancel" };
+        if editor_action {
+            let _row = editing.get();
+            if action == "save" {
+                raw!("document.getElementById(${id}).validate();", ());
+                if !pending.get() {
+                    draft_error.set("Enter a value.".to_owned());
+                }
+                if !draft_error.get().is_empty() {
+                    raw!("document.getElementById(${id}).draft.focus();", ());
+                    return;
+                }
+                let _list = items.get();
+                items.set(raw!(
+                    "cx.hydrate(document.getElementById(${id}).change(${_list}.dehydrate(), 'save', Number(${_row})))",
+                    Vec::<String>::new()
+                ));
+            }
+            editing.set("".to_owned());
+            pending.set(false);
+            draft_error.set("".to_owned());
+            raw!("document.getElementById(${id}).finish(Number(${_row}));", ());
+        } else if !pending.get() {
+            let row = e.target.value;
+            let _list = items.get();
+            if action == "edit" {
+                editing.set(row.clone());
+                raw!("document.getElementById(${id}).edit(${_list}.dehydrate().v[Number(${row}) - 1]);", ());
+            } else {
+                items.set(raw!(
+                    "cx.hydrate(document.getElementById(${id}).change(${_list}.dehydrate(), String(${action}), Number(${row})))",
+                    Vec::<String>::new()
+                ));
+            }
+        }
+    });
     let is_password = ty.to_class().eq_ignore_ascii_case("password");
 
     for key in ["name", "form", "type", "value", "required", "disabled", "readonly"] {
@@ -62,10 +171,24 @@ pub async fn input_list(
 
     Ok(view! {
         <serverz-input-list
+            id=(&id)
             class="block"
-            data-min-items=(min_items.to_string())
-            data-max-items=(max_items.map(|max| max.to_string()))
-            data-unique=(unique.then_some("true"))
+            @click=(on_click)
+            @listreset=$(|_e: Event| {
+                items.set(value.clone());
+                editing.set("".to_owned());
+                pending.set(false);
+                draft_error.set("".to_owned());
+            })
+            :data-validity=$(if pending.get() {
+                if draft_error.get().is_empty() {
+                    "Save or cancel the current item before submitting.".to_owned()
+                } else {
+                    draft_error.get()
+                }
+            } else {
+                list_error.clone()
+            })
         >
             <fieldset class=(fieldset_class) (attrs)>
                 if let Some(legend) = legend {
@@ -74,30 +197,45 @@ pub async fn input_list(
                 if let Some(hint) = hint {
                     <p class="text-base-content/70 whitespace-pre-line">(hint)</p>
                 }
-                <input type="hidden" name=(name) value=(payload) data-list-value="">
-                <ol class="list-decimal space-y-1 pl-6" data-list-items="">
-                    for item in &value {
-                        input_list_row(
-                            text: if is_password {
-                                "••••••••"
-                            } else {
-                                item.as_str()
-                            }
-                        )
-                    }
-                </ol>
-                <p class="text-base-content/70" data-list-empty="" hidden=(!is_empty)>
+                <input type="hidden" name=(name) :value=(payload)>
+                <fieldset :disabled=$(pending.get())>
+                    <ol class="list-decimal space-y-1 pl-6">
+                        for item in &value {
+                            input_list_row(
+                                text: if is_password {
+                                    "••••••••"
+                                } else {
+                                    item.as_str()
+                                }
+                            )
+                        }
+                    </ol>
+                </fieldset>
+                <p class="text-base-content/70" :hidden=$(!items.get().is_empty())>
                     "No items yet."
                 </p>
-                <template data-list-row-template="">input_list_row()</template>
+                <template>input_list_row()</template>
                 <label class="flex flex-col gap-1">
-                    <span class="label" data-list-label="">"New item"</span>
+                    <span class="label">
+                        $(if editing.get().is_empty() {
+                            "New item"
+                        } else {
+                            "Edit item "
+                        })
+                        $(editing.get())
+                    </span>
                     if ty == InputType::TextArea {
                         <textarea
                             class=(control_class)
                             aria-describedby=(&error_id)
                             (inner_attrs)
-                            data-list-draft=""
+                            :aria-invalid=$(if error.is_empty() {
+                                "false"
+                            } else {
+                                "true"
+                            })
+                            @input=(on_input)
+                            @invalid=(on_invalid)
                             disabled=(true)
                         ></textarea>
                     } else {
@@ -106,7 +244,22 @@ pub async fn input_list(
                             class=(control_class)
                             aria-describedby=(&error_id)
                             (inner_attrs)
-                            data-list-draft=""
+                            :aria-invalid=$(if error.is_empty() {
+                                "false"
+                            } else {
+                                "true"
+                            })
+                            @input=(on_input)
+                            @invalid=(on_invalid)
+                            @keydown=$(|e: Event| {
+                                if e.is_composing {
+                                    return;
+                                }
+                                if e.key == "Enter" {
+                                    e.prevent_default();
+                                    raw!("document.getElementById(${id}).save.click();", ());
+                                }
+                            })
                             disabled=(true)
                         >
                     }
@@ -115,16 +268,16 @@ pub async fn input_list(
                     <button
                         type="button"
                         class="btn btn-sm btn-primary"
-                        data-list-action="save"
+                        name="save"
                         disabled=(true)
                     >
-                        "Add"
+                        $(if editing.get().is_empty() { "Add" } else { "Save edit" })
                     </button>
                     <button
                         type="button"
                         class="btn btn-sm btn-ghost"
-                        data-list-action="cancel"
-                        hidden=(true)
+                        name="cancel"
+                        :hidden=$(!pending.get())
                     >
                         "Cancel"
                     </button>
@@ -133,8 +286,9 @@ pub async fn input_list(
                     id=(&error_id)
                     class="text-error whitespace-normal"
                     aria-live="polite"
-                    data-list-error=""
-                ></p>
+                >
+                    (error)
+                </p>
             </fieldset>
         </serverz-input-list>
     })
@@ -143,7 +297,7 @@ pub async fn input_list(
 #[component]
 async fn input_list_row(cx: &Cx, #[default] text: &str) -> Result<impl View> {
     Ok(view! {
-        <li class="rounded-box bg-base-200 p-2">
+        <li class="list-row rounded-box bg-base-200 p-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <span
                     class="min-w-0 whitespace-pre-wrap wrap:anywhere"
@@ -155,7 +309,7 @@ async fn input_list_row(cx: &Cx, #[default] text: &str) -> Result<impl View> {
                     <button
                         type="button"
                         class="btn btn-xs cursor-pointer"
-                        data-list-action="edit"
+                        name="edit"
                         disabled=(true)
                     >
                         "Edit"
@@ -163,7 +317,7 @@ async fn input_list_row(cx: &Cx, #[default] text: &str) -> Result<impl View> {
                     <button
                         type="button"
                         class="btn btn-xs btn-ghost text-error cursor-pointer"
-                        data-list-action="delete"
+                        name="delete"
                         disabled=(true)
                     >
                         "Delete"
@@ -171,7 +325,7 @@ async fn input_list_row(cx: &Cx, #[default] text: &str) -> Result<impl View> {
                     <button
                         type="button"
                         class="iconify solar--arrow-down-outline text-lg cursor-pointer hover:solar--arrow-down-bold-duotone"
-                        data-list-action="down"
+                        name="down"
                         aria-label="Move item down"
                         disabled=(true)
                     >
@@ -180,7 +334,7 @@ async fn input_list_row(cx: &Cx, #[default] text: &str) -> Result<impl View> {
                     <button
                         type="button"
                         class="iconify solar--arrow-up-outline text-lg cursor-pointer hover:solar--arrow-up-bold-duotone"
-                        data-list-action="up"
+                        name="up"
                         aria-label="Move item up"
                         disabled=(true)
                     >
@@ -266,10 +420,12 @@ mod tests {
             "type=\"number\"",
             "min=\"0\"",
             "step=\"0.5\"",
-            "data-min-items=\"1\"",
-            "data-max-items=\"3\"",
-            "data-unique=\"true\"",
+            "data-validity=\"Add at least 1 item.\"",
+            "data-topcoat-bind:data-validity=",
             "value=\"[]\"",
+            ".validate();",
+            ".draft.focus();return;",
+            ".finish(Number(",
         ] {
             assert!(html.contains(attr), "{attr} missing from {html}");
         }
