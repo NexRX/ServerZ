@@ -6,6 +6,8 @@ use topcoat::{
     view::{Attributes, View, class, component, element_id, view},
 };
 
+use crate::components::divider::divider;
+
 use super::input::InputType;
 
 /// Deserializes an `input_list` field from Topcoat requests
@@ -199,7 +201,7 @@ pub async fn input_list(
                 }
                 <input type="hidden" name=(name) :value=(payload)>
                 <fieldset :disabled=$(pending.get())>
-                    <ol class="list-decimal space-y-1 pl-6">
+                    <ol class="list list-decimal list-inside space-y-1 pl-6">
                         for item in &value {
                             input_list_row(
                                 text: if is_password {
@@ -297,50 +299,47 @@ pub async fn input_list(
 #[component]
 async fn input_list_row(cx: &Cx, #[default] text: &str) -> Result<impl View> {
     Ok(view! {
-        <li class="list-row rounded-box bg-base-200 p-2">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <span
-                    class="min-w-0 whitespace-pre-wrap wrap:anywhere"
-                    data-list-text=""
+        <li
+            class="list-row rounded-box bg-base-200 p-2 flex flex-wrap items-center justify-between gap-2"
+        >
+            <span class="min-w-0 whitespace-pre-wrap wrap:anywhere" data-list-text="">
+                (text)
+            </span>
+            <div class="flex flex-wrap gap-1 ml-auto">
+                <button
+                    type="button"
+                    class="btn btn-xs cursor-pointer"
+                    name="edit"
+                    disabled=(true)
                 >
-                    (text)
-                </span>
-                <div class="flex flex-wrap gap-1">
-                    <button
-                        type="button"
-                        class="btn btn-xs cursor-pointer"
-                        name="edit"
-                        disabled=(true)
-                    >
-                        "Edit"
-                    </button>
-                    <button
-                        type="button"
-                        class="btn btn-xs btn-ghost text-error cursor-pointer"
-                        name="delete"
-                        disabled=(true)
-                    >
-                        "Delete"
-                    </button>
-                    <button
-                        type="button"
-                        class="iconify solar--arrow-down-outline text-lg cursor-pointer hover:solar--arrow-down-bold-duotone"
-                        name="down"
-                        aria-label="Move item down"
-                        disabled=(true)
-                    >
-                        "Down"
-                    </button>
-                    <button
-                        type="button"
-                        class="iconify solar--arrow-up-outline text-lg cursor-pointer hover:solar--arrow-up-bold-duotone"
-                        name="up"
-                        aria-label="Move item up"
-                        disabled=(true)
-                    >
-                        "Up"
-                    </button>
-                </div>
+                    "Edit"
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-xs btn-ghost text-error cursor-pointer"
+                    name="delete"
+                    disabled=(true)
+                >
+                    "Delete"
+                </button>
+                <button
+                    type="button"
+                    class="iconify solar--arrow-down-outline text-lg cursor-pointer hover:solar--arrow-down-bold-duotone"
+                    name="down"
+                    aria-label="Move item down"
+                    disabled=(true)
+                >
+                    "Down"
+                </button>
+                <button
+                    type="button"
+                    class="iconify solar--arrow-up-outline text-lg cursor-pointer hover:solar--arrow-up-bold-duotone"
+                    name="up"
+                    aria-label="Move item up"
+                    disabled=(true)
+                >
+                    "Up"
+                </button>
             </div>
         </li>
     })
