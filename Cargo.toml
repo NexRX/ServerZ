@@ -54,6 +54,7 @@ futures-util = "0.3.34"
 smart-default = "0.7.1"
 itertools = "0.16.0"
 fromsuper = { git = "https://github.com/NexRX/fromsuper" }
+reqwest = { version = "0.13.5", features = ["form", "json"] }
 
 [dev-dependencies]
 pretty_assertions = "1"
