@@ -3997,6 +3997,7 @@ dependencies = [
  "any_spawner",
  "anyhow",
  "argon2",
+ "base64 0.23.1",
  "chacha20poly1305",
  "constcat",
  "derive_more",

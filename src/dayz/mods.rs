@@ -1,6 +1,7 @@
 use crate::dayz::server::Server;
 use jiff::Timestamp;
-use toasty::Model;
+use reqwest::IntoUrl;
+use toasty::{Embed, Model};
 
 #[derive(Debug, Clone, Model)]
 pub struct Mod {
@@ -14,6 +15,14 @@ pub struct Mod {
 
     #[default(false)]
     pub server_only: bool,
+
+    pub display_name: String,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+    pub thumbnail: Base64Image,
+    pub file_size: u64,
+    pub time_created: u64,
+    pub time_updated: u64,
 
     #[index]
     pub server_id: u8,
@@ -39,5 +48,22 @@ impl Mod {
             .collect::<String>();
 
         format!("@{pascal_case_name}")
+    }
+}
+
+#[derive(Debug, Clone, Embed)]
+pub struct Base64Image(String);
+
+impl Base64Image {
+    pub async fn from_url(url: impl IntoUrl) -> anyhow::Result<Self> {
+        use base64::prelude::*;
+
+        let body = reqwest::get(url).await?.bytes().await?;
+        let encoded_value = BASE64_STANDARD.encode(body);
+        Ok(Self(encoded_value))
+    }
+
+    pub fn into_src_data_url(self) -> String {
+        format!("data:image/png;base64,{}", self.0)
     }
 }
