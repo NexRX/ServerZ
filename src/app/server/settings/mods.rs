@@ -70,7 +70,7 @@ pub async fn settings_mods_page(cx: &Cx) -> Result<impl View> {
 
     Ok(view! {
         fieldset(
-            legend: "General",
+            legend: "Mod List",
             bordered: true,
             server_mods(watermark: watermark.get())
 

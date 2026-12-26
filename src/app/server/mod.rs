@@ -79,11 +79,11 @@ impl ServerPage {
 #[layout]
 async fn server_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     Ok(view! {
-        <main class="mx-auto px-4 py-4 flex flex-col gap-4 max-w-7xl">
-            <navbar class="navbar bg-base-100 shadow-sm w-full">
+        <main class="p-4 flex flex-col gap-4 w-full max-w-7xl">
+            <navbar class="navbar bg-base-100 shadow-sm w-full p-0">
                 <ul
                     tabindex="-1"
-                    class="menu menu-sm dropdown-content bg-base-200 rounded-box z-1 mt-3 p-2 shadow flex w-full flex-row gap-4"
+                    class="menu menu-sm dropdown-content bg-base-200 rounded-box z-1 mt-4 shadow flex w-full flex-row gap-2"
                 >
                     nav_link(href: href!(dashboard_page), page: ServerPage::Dashboard)
                     nav_link(href: href!(launcher_page), page: ServerPage::Launcher)
