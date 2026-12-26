@@ -1,4 +1,5 @@
 use crate::{
+    app::server::SteamWorkshopFileDetails,
     dayz::Server,
     db::Singleton,
     download::{Download, DownloadEvent, DownloaderId as _},
@@ -27,7 +28,8 @@ pub struct DayZRuntimeState {
     pub lifecycle: watch::Sender<Lifecycle>,
     pub install_events: watch::Sender<DownloadEvent>,
     pub kill_signal: watch::Sender<()>,
-    pub mods_added: watch::Sender<()>,
+    /** Details, server_only */
+    pub mods_pending: watch::Sender<Vec<(SteamWorkshopFileDetails, bool)>>,
 }
 
 impl DayZRuntimeState {
@@ -54,7 +56,7 @@ impl DayZRuntimeState {
             lifecycle: watch::Sender::new(lifecycle),
             install_events: watch::Sender::default(),
             kill_signal: watch::Sender::default(),
-            mods_added: watch::Sender::default(),
+            mods_pending: watch::Sender::default(),
         })
     }
 }

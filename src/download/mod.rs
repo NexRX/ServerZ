@@ -204,11 +204,11 @@ impl ObservableDownload {
 pub struct DownloadRegistry(tokio::sync::Mutex<HashMap<DownloadId, Arc<RwLock<ObservableDownload>>>>);
 
 impl DownloadRegistry {
-    fn cx(cx: &Cx) -> &Self {
+    pub fn cx(cx: &Cx) -> &Self {
         context(cx)
     }
 
-    async fn get(&self, cx: &Cx, id: DownloadId) -> anyhow::Result<Arc<RwLock<ObservableDownload>>> {
+    pub async fn get(&self, cx: &Cx, id: DownloadId) -> anyhow::Result<Arc<RwLock<ObservableDownload>>> {
         let mut jobs = self.0.lock().await;
         if let Some(download) = jobs.get(&id) {
             return Ok(download.clone());
@@ -219,7 +219,7 @@ impl DownloadRegistry {
         Ok(download)
     }
 
-    async fn subscribe(&self, cx: &Cx, id: DownloadId) -> anyhow::Result<Receiver<DownloadEvent>> {
+    pub async fn subscribe(&self, cx: &Cx, id: DownloadId) -> anyhow::Result<Receiver<DownloadEvent>> {
         let mut jobs = self.0.lock().await;
         if let Some(download) = jobs.get(&id) {
             return Ok(download.read().await.subscribe());

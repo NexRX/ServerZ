@@ -2,9 +2,11 @@ use crate::{
     anyhow,
     app::server::{self, SUCCESS_CHECK_ELEMENT},
     components::prelude::*,
-    dayz::{Base64Image, Mod},
-    db::db,
+    dayz::{self, Base64Image, Mod},
+    db::{Singleton, db},
+    download::{Download, DownloadEventSnapshot, DownloadRegistry, DownloaderId as _},
     ensure, html,
+    steam::Steam,
 };
 use constcat::concat;
 use garde::Validate;
@@ -20,7 +22,7 @@ use topcoat::{
     runtime::{Event, connected, shard, signal},
     view::{View, attributes, class, component, error_boundary, live, suspense, view},
 };
-use tracing::instrument;
+use tracing::{instrument, trace};
 
 pub const PAGE_DISPLAY_NAME: &str = "Mods";
 
@@ -46,6 +48,7 @@ async fn patch_mod_add(cx: &Cx, Form(input): Form<ModDefinitions>) -> Result<Pat
     let server = server::server_guard(cx).await?;
     let mods: Vec<ModDefinition> =
         serde_json::from_str(&input.mods).map_err(|error| anyhow!("Invalid mod list: {error}"))?;
+    let mods_pending = server.state(cx).mods_pending.clone();
 
     if mods.is_empty() {
         return Err(anyhow!("Select at least one mod"));
@@ -63,33 +66,58 @@ async fn patch_mod_add(cx: &Cx, Form(input): Form<ModDefinitions>) -> Result<Pat
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    for (detail, server_only) in details {
-        let id = detail.publishedfileid.parse::<u64>().map_err(|_| anyhow!("Invalid workshop id"))?;
-        let thumbnail = Base64Image::from_url(&detail.preview_url).await.map_err(Error::from_anyhow)?;
-        let tags = detail.tags_as_string();
-        let file_size = detail.file_size.parse::<u64>()?;
+    mods_pending.send_modify(|pending| {
+        details.iter().for_each(|detail| {
+            pending.push(detail.clone());
+        });
+    });
 
-        toasty::create!(Mod {
-            id,
-            server_only: server_only,
-            display_name: detail.title,
-            description: detail.description,
-            time_created: detail.time_created,
-            time_updated: detail.time_updated,
-            tags,
-            thumbnail,
-            file_size,
-            server_id: server.id
-        })
-        .exec(&mut db(cx))
-        .await?;
-    }
-
-    let _ = server.state(cx).mods_added.send(());
+    let cx = cx.clone();
+    tokio::spawn(async move {
+        let cx = cx;
+        for (detail, server_only) in details.into_iter() {
+            let _ = start_mod_download(&cx, detail, server_only).await;
+        }
+    });
 
     Ok(PatchElements::new(SUCCESS_CHECK_ELEMENT)
         .selector(concat!("#", MODS_SUCCESS_ELEMENT_ID))
         .mode(ElementPatchMode::Inner))
+}
+
+#[instrument(level = "info", skip_all, fields(id = detail.publishedfileid), ret, err)]
+async fn start_mod_download(cx: &Cx, detail: SteamWorkshopFileDetails, server_only: bool) -> Result<()> {
+    let server = server::server_guard(cx).await?;
+    let steam = Steam::fetch(cx).await?;
+
+    let workshop_id = detail.publishedfileid.parse::<u64>().map_err(|_| anyhow!("Invalid workshop id"))?;
+    Download::start(cx, steam.download_mod(dayz::SERVER_APPID, workshop_id, &server.launch_params.data_path))
+        .await
+        .map_err(Error::from_anyhow)?;
+
+    let thumbnail = Base64Image::from_url(&detail.preview_url).await.map_err(Error::from_anyhow)?;
+    let tags = detail.tags_as_string();
+    let file_size = detail.file_size.parse::<u64>()?;
+    toasty::create!(Mod {
+        id: workshop_id,
+        server_only: server_only,
+        display_name: detail.title,
+        description: detail.description,
+        time_created: detail.time_created,
+        time_updated: detail.time_updated,
+        tags,
+        thumbnail,
+        file_size,
+        server_id: server.id
+    })
+    .exec(&mut db(cx))
+    .await?;
+
+    server.state(cx).mods_pending.send_modify(|pending| {
+        pending.retain(|v| v.0.publishedfileid != detail.publishedfileid);
+    });
+
+    Ok(())
 }
 
 #[page]
@@ -131,85 +159,158 @@ pub async fn settings_mods_page(cx: &Cx) -> Result<impl View> {
 #[component]
 async fn server_mods(cx: &Cx) -> Result<impl View> {
     let server = server::server_guard(cx).await?;
-    let mut mods_added = server.state(cx).mods_added.subscribe();
+    let mut mods_pending = server.state(cx).mods_pending.subscribe();
+    let mut displayed_pending: Option<Vec<String>> = None;
+
+    Ok(live! {
+        let is_connected = connected(cx);
+        loop {
+            let pending = (*mods_pending.borrow_and_update()).clone();
+
+            if let Some(displayed) = &displayed_pending
+                && pending.len() == displayed.len()
+                && pending
+                    .iter()
+                    .map(|v| v.0.publishedfileid.as_str())
+                    .eq(displayed.iter().map(|v| v.as_str())) {
+                trace!("Ignoring state change, display hasn't changed");
+                continue;
+            }
+
+            displayed_pending = Some(
+                pending.iter().map(|v| v.0.publishedfileid.clone()).collect_vec(),
+            );
+
+            let emitted = html! {
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>"Dependacy Name"</th>
+                                <th>"Description"</th>
+                                <th>"File Size"</th>
+                                <th>"Server Only"</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            #[key(m.id)]
+                            for m in &server.mods {
+                                server_mods_row(
+                                    id: m.id.to_string(),
+                                    display_name: m.display_name.as_str(),
+                                    description: m.description.as_deref().unwrap_or("<No Description>>"),
+                                    thumbnail: m.thumbnail.clone().into_src_data_url(),
+                                    file_size: m.file_size.to_string(),
+                                    tags: m.tags.clone(),
+                                    server_only: m.server_only
+                                )
+                            }
+                            #[key(pending.publishedfileid)]
+                            for (pending, server_only) in &pending {
+                                server_mods_row(
+                                    id: &pending.publishedfileid,
+                                    display_name: &pending.title,
+                                    description: &pending.description,
+                                    thumbnail: &pending.preview_url,
+                                    file_size: &pending.file_size,
+                                    tags: pending.tags_as_string(),
+                                    server_only: *server_only,
+                                )
+                            }
+                        </tbody>
+                    </table>
+                }?;
+
+            if !is_connected {
+                return Ok(emitted);
+            }
+            mods_pending.changed().await?;
+        }
+    })
+}
+
+#[component]
+async fn server_mods_row(
+    cx: &Cx,
+    #[into] id: String,
+    #[into] display_name: String,
+    #[into] description: String,
+    #[into] thumbnail: String,
+    #[into] file_size: String,
+    #[into] tags: Vec<String>,
+    #[into] server_only: bool,
+) -> Result<impl View> {
+    let server = server::server_guard(cx).await?;
+    let mut mods_added = server.state(cx).mods_pending.subscribe();
+    let steam = Steam::fetch(cx).await?;
+
+    let workshop_id = id.parse::<u64>().map_err(|_| anyhow!("Invalid workshop id"))?;
+    let downloader = steam.download_mod(dayz::SERVER_APPID, workshop_id, &server.launch_params.data_path);
+
+    let mut observable_download =
+        DownloadRegistry::cx(cx).subscribe(cx, downloader.id()).await.map_err(Error::from_anyhow)?;
 
     const DESC_LEN: usize = 200;
     Ok(live! {
         let is_connected = connected(cx);
+
         loop {
-            *mods_added.borrow_and_update();
+            let updated_progress = DownloadEventSnapshot::from(
+                (*observable_download.borrow_and_update()).clone(),
+            );
 
             let emitted = html! {
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>"Dependacy Name"</th>
-                            <th>"Description"</th>
-                            <th>"File Size"</th>
-                            <th>"Server Only"</th>
-                            <th></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        for m in &server.mods {
-                            <tr data-mod-row="true" data-mod-id=(m.id)>
-                                <th>
-                                    <div class="flex items-center gap-3">
-                                        <div class="avatar">
-                                            <div class="mask mask-squircle h-12 w-12">
-                                                <img
-                                                    src=(m.thumbnail.clone().into_src_data_url())
-                                                    alt="Avatar Tailwind CSS Component"
-                                                />
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <a
-                                                class="hover:underline"
-                                                href=(format!(
-                                                    "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
-                                                    m.id,
-                                                ))
-                                            >
-                                                (&m.display_name)
-                                                " "
-                                                <span class="iconify text-sm solar--link-bold-duotone"></span>
-                                            </a>
-                                            <div class="text-sm opacity-50">
-                                                (m.tags.iter().join(", "))
-                                            </div>
-                                        </div>
-                                    </div>
-                                </th>
-                                <td>
-                                    (if let Some(description) = &m.description {
-                                        if description.chars().count() > DESC_LEN {
-                                            format!(
-                                                "{}…",
-                                                description.chars().take(DESC_LEN).collect::<String>(),
-                                            )
-                                        } else {
-                                            description.clone()
-                                        }
-                                    } else {
-                                        "<No Description>".to_string()
-                                    })
-                                </td>
-                                <td>(human_readable_bytes(&format!("{}", m.file_size)))</td>
-                                <td>
-                                    <input
-                                        type="checkbox"
-                                        data-server-only="true"
-                                        class="checkbox mx-auto"
+                <tr data-mod-row="true" data-mod-id=(&id) style=(format!("background: linear-gradient(to right, #666666 {}%, transparent {}%);",
+                    updated_progress.percent,
+                    updated_progress.percent))>
+                    <th>
+                        <div class="flex items-center gap-3">
+                            <div class="avatar">
+                                <div class="mask mask-squircle h-12 w-12">
+                                    <img
+                                        src=(&thumbnail)
+                                        alt="Avatar Tailwind CSS Component"
                                     />
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-                if server.mods.is_empty() {
-                    <div class="text-sm opacity-50 mx-auto w-fit">"No mods"</div>
-                }
+                                </div>
+                            </div>
+                            <div>
+                                <a
+                                    class="hover:underline"
+                                    href=(format!(
+                                        "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
+                                        id,
+                                    ))
+                                >
+                                    (&display_name)
+                                    " "
+                                    <span class="iconify text-sm solar--link-bold-duotone"></span>
+                                </a>
+                                <div class="text-sm opacity-50">
+                                    (tags.iter().join(", "))
+                                </div>
+                            </div>
+                        </div>
+                    </th>
+                    <td>
+                        ( if description.chars().count() > DESC_LEN {
+                            format!(
+                                "{}…",
+                                description.chars().take(DESC_LEN).collect::<String>(),
+                            )
+                        } else {
+                            description.to_string()
+                        })
+                    </td>
+                    <td>(human_readable_bytes(file_size.as_str()))</td>
+                    <td>
+                        <input
+                            type="checkbox"
+                            data-server-only="true"
+                            class="checkbox mx-auto"
+                            value=(server_only)
+                        />
+                    </td>
+                </tr>
             }?;
 
             if !is_connected {

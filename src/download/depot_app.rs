@@ -13,6 +13,8 @@ use typed_builder::TypedBuilder;
 #[derive(Debug, Clone, TypedBuilder)]
 pub struct DepotAppDownload {
     app_id: u32,
+    #[builder(default, setter(into))]
+    workshop_id: Option<u64>,
     #[builder(setter(into))]
     steam_username: String,
     #[builder(setter(into))]
@@ -108,6 +110,10 @@ impl DepotAppDownload {
         if manifest_only {
             command.arg("-manifest-only");
         }
+        if let Some(workshop_id) = self.workshop_id.as_ref() {
+            command.arg("-pubfile");
+            command.arg(workshop_id.to_string());
+        }
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         trace!(?command, "Spawning child from command");
         let mut child = command.spawn()?;
@@ -120,7 +126,11 @@ impl DepotAppDownload {
 
 impl DownloaderId for DepotAppDownload {
     fn id(&self) -> DownloadId {
-        DownloadId::app(self.app_id as u64, &self.dir)
+        if let Some(workshop_id) = self.workshop_id.as_ref() {
+            DownloadId::workshop(*workshop_id, &self.dir)
+        } else {
+            DownloadId::app(self.app_id as u64, &self.dir)
+        }
     }
 
     fn name(&self) -> String {

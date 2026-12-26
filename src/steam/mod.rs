@@ -48,6 +48,15 @@ impl Steam {
         DepotAppDownload::builder().app_id(app_id).dir(dir.to_string()).steam_username(&self.steam_username).build()
     }
 
+    pub fn download_mod(&self, app_id: u32, workshop_id: u64, dir: impl ToString) -> DepotAppDownload {
+        DepotAppDownload::builder()
+            .app_id(app_id)
+            .workshop_id(workshop_id)
+            .dir(dir.to_string())
+            .steam_username(&self.steam_username)
+            .build()
+    }
+
     #[instrument(level = "trace", skip_all, ret, err)]
     pub async fn is_logged_in(&self) -> Result<bool> {
         Ok(self.is_authenticated && Self::login_challenge(&self.steam_username).await?)
