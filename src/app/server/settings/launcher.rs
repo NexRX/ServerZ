@@ -1,5 +1,5 @@
 use crate::{
-    app::server::{self, settings::SUCCESS_CHECK_ELEMENT},
+    app::server::{self, SUCCESS_CHECK_ELEMENT},
     components::prelude::*,
     dayz::{LaunchParams, Server},
     db::{Singleton, db},

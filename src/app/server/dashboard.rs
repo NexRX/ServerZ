@@ -22,12 +22,14 @@ use topcoat::{
 };
 use tracing::{debug, error, instrument, trace};
 
+pub const PAGE_DISPLAY_NAME: &str = "Dashboard";
+
 #[page]
 pub async fn dashboard_page(cx: &Cx) -> Result<impl View> {
     super::server_guard(cx).await?;
 
     Ok(view! {
-        <main class="mx-auto px-4 py-4 flex flex-col gap-4">
+        <main class="mx-auto px-4 py-4 flex flex-col gap-4 w-full">
             // Server Menubar
             <div
                 class="flex flex-row bg-base-200 rounded-2xl w-full gap-4 p-2 items-center"
